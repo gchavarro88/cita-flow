@@ -1,0 +1,35 @@
+package com.evolthia.citaflow;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.config.Customizer;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+
+@Configuration
+class SecurityConfiguration {
+    @Bean
+    SecurityFilterChain apiSecurity(HttpSecurity http,
+                                    @Value("${springdoc.swagger-ui.enabled:false}")
+                                    boolean swaggerEnabled) throws Exception {
+        return http.csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(access -> {
+                    if (swaggerEnabled) {
+                        access.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
+                                "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
+                    }
+                    access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
+                                    "/api/v1/public/*/availability").permitAll()
+                            .requestMatchers(HttpMethod.POST, "/api/v1/public/*/appointments",
+                                    "/api/v1/public/*/appointments/*/manage").permitAll()
+                            .anyRequest().authenticated();
+                })
+                .oauth2ResourceServer(server -> server.jwt(Customizer.withDefaults()))
+                .build();
+    }
+}

@@ -1,0 +1,188 @@
+package com.evolthia.citaflow;
+
+import com.evolthia.citaflow.persistence.master.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.time.DateTimeException;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/v1")
+class PlatformController {
+    private final JdbcClient master;
+    private final CompanyRepository companies;
+    private final AccountRepository accounts;
+    private final TenantRegistry registry;
+    private final TransactionTemplate transactions;
+    private final String superAdmin;
+
+    PlatformController(JdbcClient master, TenantRegistry registry, TransactionTemplate transactions,
+                       CompanyRepository companies, AccountRepository accounts,
+                       @Value("${citaflow.super-admin-subject:}") String superAdmin) {
+        this.master = master;
+        this.companies = companies;
+        this.accounts = accounts;
+        this.registry = registry;
+        this.transactions = transactions;
+        this.superAdmin = superAdmin;
+    }
+
+    @GetMapping("/me")
+    Map<String, Object> me(@AuthenticationPrincipal Jwt token) {
+        if (isSuperAdmin(token)) {
+            return Map.of("subject", token.getSubject(), "platformRole", "SUPER_ADMIN");
+        }
+        Long id = account(token);
+        return Map.of("accountId", id, "memberships", master.sql("""
+                SELECT c.slug, m.role FROM membership m JOIN company c ON c.id = m.company_id
+                WHERE m.account_id = ? AND c.status = 'ACTIVE' ORDER BY c.slug, m.role
+                """).param(id).query().listOfRows());
+    }
+
+    @GetMapping("/platform/companies")
+    List<Map<String, Object>> companies(@AuthenticationPrincipal Jwt token) {
+        requireSuperAdmin(token);
+        return companies.findTop200ByOrderById().stream()
+                .<Map<String, Object>>map(company -> Map.of("slug", company.slug(), "name", company.name(),
+                        "status", company.status())).toList();
+    }
+
+    @PostMapping("/platform/companies")
+    Company provision(@AuthenticationPrincipal Jwt token, @Valid @RequestBody CompanyRequest request) {
+        requireSuperAdmin(token);
+        try {
+            ZoneId.of(request.timeZone());
+            java.util.Currency.getInstance(request.currency());
+        } catch (DateTimeException | IllegalArgumentException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone or currency");
+        }
+        String database = "citaflow_tenant_" + request.slug().replace('-', '_');
+        Company company = transactions.execute(status -> {
+            master.sql("""
+                    INSERT INTO company (slug, name, zone_id, currency, database_name, initial_admin_subject)
+                    VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id
+                    """).params(request.slug(), request.name(), request.timeZone(), request.currency(), database, request.adminSubject()).update();
+            Company registered = company(request.slug(), false);
+            String initialAdmin = master.sql("SELECT initial_admin_subject FROM company WHERE id = ?")
+                    .param(registered.id()).query(String.class).single();
+            if (!initialAdmin.equals(request.adminSubject()) || !registered.name().equals(request.name()) || !registered.zone().equals(request.timeZone())
+                    || !registered.currency().equals(request.currency())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Company parameters differ from registration");
+            }
+            if (!registered.active()) {
+                audit(token, registered, "PROVISION_ATTEMPT");
+            }
+            return registered;
+        });
+
+        if (!Objects.requireNonNull(company).active()) {
+            registry.migrate(database);
+            registry.database(database).jdbc().sql("SELECT id FROM service LIMIT 0").query().listOfRows();
+        }
+        return transactions.execute(status -> {
+            int activated = master.sql("""
+                    UPDATE company SET status = 'ACTIVE' WHERE id = ? AND status = 'PROVISIONING'
+                    """).param(company.id()).update();
+            if (activated == 1) {
+                grant(company, request.adminSubject(), Role.COMPANY_ADMIN);
+                master.sql("INSERT INTO subscription (company_id, plan_code) VALUES (?, 'FREE')")
+                        .param(company.id()).update();
+                audit(token, company, "ACTIVATED");
+            }
+            return company(request.slug(), true);
+        });
+    }
+
+    Company company(String slug, boolean activeOnly) {
+        return companies.findBySlug(slug)
+                .filter(company -> !activeOnly || "ACTIVE".equals(company.status()))
+                .map(company -> new Company(company.id(), company.slug(), company.name(), company.zone(),
+                        company.currency(), company.database(), "ACTIVE".equals(company.status())))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Company not found"));
+    }
+
+    Access access(Company company, Jwt token) {
+        boolean platform = isSuperAdmin(token);
+        if (platform) {
+            audit(token, company, "TENANT_ACCESS");
+            return new Access(null, List.of(Role.COMPANY_ADMIN));
+        }
+        Long id = account(token);
+        List<Role> roles = master.sql("SELECT role FROM membership WHERE company_id = ? AND account_id = ?")
+                .params(company.id(), id).query(Role.class).list();
+        if (roles.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return new Access(id, roles);
+    }
+
+    long grant(Company company, String subject, Role role) {
+        master.sql("INSERT INTO account (subject) VALUES (?) ON DUPLICATE KEY UPDATE id = id")
+                .param(subject).update();
+        Long id = master.sql("SELECT id FROM account WHERE subject = ? AND enabled = TRUE")
+                .param(subject).query(Long.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Account is disabled"));
+        master.sql("""
+                INSERT INTO membership (company_id, account_id, role) VALUES (?, ?, ?)
+                ON DUPLICATE KEY UPDATE account_id = account_id
+                """).params(company.id(), id, role.name()).update();
+        return id;
+    }
+
+    private void audit(Jwt token, Company company, String action) {
+        master.sql("INSERT INTO platform_audit (actor, company_id, action) VALUES (?, ?, ?)")
+                .params(token.getSubject(), company.id(), action).update();
+    }
+
+    private boolean isSuperAdmin(Jwt token) {
+        return !superAdmin.isBlank() && superAdmin.equals(token.getSubject());
+    }
+
+    private void requireSuperAdmin(Jwt token) {
+        if (!isSuperAdmin(token)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    private Long account(Jwt token) {
+        if (token.getSubject() == null || token.getSubject().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return accounts.findBySubjectAndEnabledTrue(token.getSubject()).map(AccountEntity::id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+    }
+
+    enum Role { COMPANY_ADMIN, EMPLOYEE, CUSTOMER }
+
+    record Company(long id, String slug, String name, String zone, String currency, String database, boolean active) {}
+
+    record Access(Long account, List<Role> roles) {
+        boolean admin() {
+            return roles.contains(Role.COMPANY_ADMIN);
+        }
+
+        void requireAdmin() {
+            if (!admin()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+        }
+    }
+
+    record CompanyRequest(@NotBlank @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") @Size(max = 48) String slug,
+                          @NotBlank @Size(max = 160) String name, @NotBlank @Size(max = 64) String timeZone,
+                          @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency,
+                          @NotBlank @Size(max = 255) String adminSubject) {}
+}

@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: citaflow
+  datasource:
+    url: ${CITAFLOW_MASTER_URL}
+    username: ${CITAFLOW_MASTER_USER}
+    password: ${CITAFLOW_MASTER_PASSWORD}
+    hikari:
+      maximum-pool-size: 8
+  jpa:
+    open-in-view: false
+  flyway:
+    locations: classpath:db/master
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${CITAFLOW_OIDC_ISSUER}
+          audiences:
+            - ${CITAFLOW_OIDC_AUDIENCE}
+server:
+  error:
+    include-message: never
+springdoc:
+  api-docs:
+    enabled: ${CITAFLOW_SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${CITAFLOW_SWAGGER_ENABLED:false}
+    disable-swagger-default-url: true
+  paths-to-match:
+    - /api/v1/**
