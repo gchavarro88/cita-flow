@@ -89,8 +89,8 @@ class PlatformController {
         });
 
         if (!Objects.requireNonNull(company).active()) {
-            registry.migrate(database);
-            registry.database(database).jdbc().sql("SELECT id FROM service LIMIT 0").query().listOfRows();
+            registry.provisionAndMigrate(company.database());
+            registry.database(company.database()).jdbc().sql("SELECT id FROM service LIMIT 0").query().listOfRows();
         }
         return transactions.execute(status -> {
             int activated = master.sql("""

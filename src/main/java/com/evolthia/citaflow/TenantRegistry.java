@@ -17,35 +17,48 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 class TenantRegistry {
     private final Environment environment;
+    private final TenantProvisioner provisioner;
     private final Map<String, TenantDatabase> databases = new HashMap<>();
 
-    TenantRegistry(Environment environment) {
+    TenantRegistry(Environment environment, TenantProvisioner provisioner) {
         this.environment = environment;
+        this.provisioner = provisioner;
     }
 
     synchronized TenantDatabase database(String name) {
-        if (!name.matches("citaflow_tenant_[a-z0-9_]{1,48}")) {
-            throw new IllegalArgumentException("Invalid tenant database name");
-        }
+        TenantProvisioner.validateName(name);
         return databases.computeIfAbsent(name, this::connect);
     }
 
-    void migrate(String name) {
-        String prefix = "citaflow.tenants." + name + ".";
-        Flyway.configure().dataSource(url(name), environment.getRequiredProperty(prefix + "migration-user"),
-                        environment.getRequiredProperty(prefix + "migration-password"))
+    void provisionAndMigrate(String name) {
+        TenantProvisioner.validateName(name);
+        String prefix = prefix(name);
+        var settings = settings(name);
+        TenantProvisioner.Credentials migration;
+        if (environment.containsProperty(prefix + "host")) {
+            migration = new TenantProvisioner.Credentials(environment.getRequiredProperty(prefix + "migration-user"),
+                    environment.getRequiredProperty(prefix + "migration-password"));
+        } else {
+            migration = provisioner.credentials(name, "mig");
+            provisioner.create(name, settings.application(), migration);
+        }
+        Flyway.configure().dataSource(settings.url(), migration.username(), migration.password())
                 .locations("classpath:db/tenant").load().migrate();
     }
 
-    private String url(String name) {
-        String prefix = "citaflow.tenants." + name + ".";
-        String host = environment.getRequiredProperty(prefix + "host");
-        if (!host.matches("[a-zA-Z0-9.-]+(:[0-9]{1,5})?")) {
-            throw new IllegalStateException("Invalid tenant host configuration");
+    private Settings settings(String name) {
+        String prefix = prefix(name);
+        if (!environment.containsProperty(prefix + "host")) {
+            return new Settings(provisioner.url(name), provisioner.credentials(name, "app"));
         }
-        return "jdbc:mysql://" + host + "/" + name + "?connectionTimeZone=UTC"
-                + "&forceConnectionTimeZoneToSession=true&sslMode="
-                + environment.getProperty(prefix + "ssl-mode", "VERIFY_IDENTITY");
+        return new Settings(TenantProvisioner.jdbcUrl(environment.getRequiredProperty(prefix + "host"), name,
+                environment.getProperty(prefix + "ssl-mode", "VERIFY_IDENTITY")),
+                new TenantProvisioner.Credentials(environment.getRequiredProperty(prefix + "user"),
+                        environment.getRequiredProperty(prefix + "password")));
+    }
+
+    private String prefix(String name) {
+        return "citaflow.tenants." + name + ".";
     }
 
     private TenantDatabase connect(String name) {
@@ -53,11 +66,11 @@ class TenantRegistry {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Tenant connection pool limit reached");
         }
 
-        String prefix = "citaflow.tenants." + name + ".";
+        var settings = settings(name);
         HikariDataSource pool = new HikariDataSource();
-        pool.setJdbcUrl(url(name));
-        pool.setUsername(environment.getRequiredProperty(prefix + "user"));
-        pool.setPassword(environment.getRequiredProperty(prefix + "password"));
+        pool.setJdbcUrl(settings.url());
+        pool.setUsername(settings.application().username());
+        pool.setPassword(settings.application().password());
         pool.setMaximumPoolSize(4);
         pool.setMinimumIdle(0);
         pool.setConnectionTimeout(4000);
@@ -70,6 +83,8 @@ class TenantRegistry {
     synchronized void close() {
         databases.values().forEach(database -> database.pool().close());
     }
+
+    private record Settings(String url, TenantProvisioner.Credentials application) {}
 
     record TenantDatabase(HikariDataSource pool, JdbcClient jdbc, TransactionTemplate transaction) {}
 }

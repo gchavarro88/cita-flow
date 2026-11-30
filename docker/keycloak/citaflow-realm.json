@@ -1,0 +1,102 @@
+{
+  "realm": "citaflow",
+  "enabled": true,
+  "sslRequired": "external",
+  "clients": [
+    {
+      "clientId": "citaflow-swagger",
+      "protocol": "openid-connect",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8080/swagger-ui/oauth2-redirect.html"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "citaflow-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "citaflow-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "8d4de62e-4658-4ce5-ad67-c1f21df5c101",
+      "username": "super-admin",
+      "enabled": true,
+      "firstName": "CitaFlow",
+      "lastName": "super-admin",
+      "email": "super-admin@citaflow.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CITAFLOW_DEMO_LOGIN_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "8d4de62e-4658-4ce5-ad67-c1f21df5c102",
+      "username": "company-admin",
+      "enabled": true,
+      "firstName": "CitaFlow",
+      "lastName": "company-admin",
+      "email": "company-admin@citaflow.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CITAFLOW_DEMO_LOGIN_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "8d4de62e-4658-4ce5-ad67-c1f21df5c103",
+      "username": "employee",
+      "enabled": true,
+      "firstName": "CitaFlow",
+      "lastName": "employee",
+      "email": "employee@citaflow.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CITAFLOW_DEMO_LOGIN_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "id": "8d4de62e-4658-4ce5-ad67-c1f21df5c104",
+      "username": "customer",
+      "enabled": true,
+      "firstName": "CitaFlow",
+      "lastName": "customer",
+      "email": "customer@citaflow.example",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CITAFLOW_DEMO_LOGIN_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

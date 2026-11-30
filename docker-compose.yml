@@ -1,0 +1,68 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: citaflow-mysql
+    restart: unless-stopped
+
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Define MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: citaflow_master
+      MYSQL_USER: citaflow
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD}
+      CITAFLOW_DEMO_APP_PASSWORD: ${CITAFLOW_DEMO_APP_PASSWORD:?Define CITAFLOW_DEMO_APP_PASSWORD}
+      CITAFLOW_DEMO_MIGRATION_PASSWORD: ${CITAFLOW_DEMO_MIGRATION_PASSWORD:?Define CITAFLOW_DEMO_MIGRATION_PASSWORD}
+      CITAFLOW_PROVISIONER_PASSWORD: ${CITAFLOW_PROVISIONER_PASSWORD:-}
+      TZ: UTC
+
+    ports:
+      - "127.0.0.1:3306:3306"
+
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/01-demo.sh:/docker-entrypoint-initdb.d/01-demo.sh:ro
+      - ./docker/mysql/02-provisioning.sh:/docker-entrypoint-initdb.d/02-provisioning.sh:ro
+
+    networks:
+      - citaflow-network
+
+    healthcheck:
+      test: ["CMD-SHELL", 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" -D "$$MYSQL_DATABASE" -Nse "SELECT 1"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    container_name: citaflow-keycloak
+    restart: unless-stopped
+
+    command: ["start-dev", "--import-realm"]
+
+    environment:
+      KC_HOSTNAME: http://localhost:8081
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Define KEYCLOAK_ADMIN_PASSWORD}
+
+      CITAFLOW_DEMO_LOGIN_PASSWORD: ${CITAFLOW_DEMO_LOGIN_PASSWORD:?Define CITAFLOW_DEMO_LOGIN_PASSWORD}
+
+    ports:
+      - "127.0.0.1:8081:8080"
+
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      - ./docker/keycloak/citaflow-realm.json:/opt/keycloak/data/import/citaflow-realm.json:ro
+
+    networks:
+      - citaflow-network
+
+volumes:
+  mysql_data:
+    name: citaflow-mysql-data
+
+  keycloak_data:
+    name: citaflow-keycloak-data
+
+networks:
+  citaflow-network:
+    driver: bridge

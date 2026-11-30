@@ -4,32 +4,35 @@ Primera implementación del SaaS de reservas de Evolthia Technologies. La API us
 
 ## Ejecutar en local
 
-1. Prepara MySQL 8.4 y crea una base `citaflow_master`. Configura un usuario con acceso **solo** a esa base y permisos para ejecutar las migraciones iniciales.
-2. Configura una API en tu proveedor OIDC. El cliente web o móvil inicia sesión mediante Authorization Code con PKCE y envía el **access token JWT** como `Authorization: Bearer <token>`. El proveedor debe emitir el claim `sub` en el access token y usar una audiencia reservada para CitaFlow.
-3. Exporta estas variables y ejecuta la aplicación con Java 21 y Maven.
+Necesitas Java 21, Maven y Docker Compose. Si todavía no tienes un archivo `.env`, copia `.env.example` a `.env` y asigna valores a todas sus variables. Si ya tienes un archivo, conserva las credenciales de tus contenedores y añade las variables faltantes. Usa sintaxis compatible con tu shell para poder cargar el archivo al ejecutar Maven.
 
 ```bash
-export CITAFLOW_MASTER_URL='jdbc:mysql://127.0.0.1:3306/citaflow_master'
-export CITAFLOW_MASTER_USER='citaflow_master_app'
-export CITAFLOW_MASTER_PASSWORD='<contraseña>'
-export CITAFLOW_OIDC_ISSUER='https://<proveedor>/<issuer>'
-export CITAFLOW_OIDC_AUDIENCE='<audiencia>'
-export CITAFLOW_SUPER_ADMIN_SUBJECT='<sub-del-super-admin>'
-mvn clean verify
-mvn spring-boot:run
+export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
+export PATH="$JAVA_HOME/bin:$PATH"
+mvn -v
+
+set -a
+. ./.env
+set +a
+docker compose up -d --wait
+mvn -Dspring-boot.run.profiles=local spring-boot:run
 ```
 
-Usa `GET /api/v1/me` con el access token para obtener el rol de plataforma o las membresías activas. Los permisos se resuelven en CitaFlow a partir del sujeto del proveedor. El client ID, las URLs de redirección y el registro de identidades se administran en el proveedor OIDC.
+Los primeros dos comandos seleccionan Java 21 en macOS para esta sesión. Comprueba que `mvn -v` indique Java 21. En IntelliJ IDEA, selecciona el JDK 21 en **Settings → Build, Execution, Deployment → Build Tools → Maven → Runner → JRE** cuando ejecutes Maven desde el IDE.
+
+MySQL inicializa `citaflow_master` y prepara la base vacía `citaflow_tenant_demo` con usuarios separados para la aplicación y Flyway. Keycloak importa el realm `citaflow` y el cliente `citaflow-swagger`. Si reutilizas un volumen MySQL inicializado antes de este cambio, ejecuta `docker compose exec mysql bash /docker-entrypoint-initdb.d/01-demo.sh` para preparar la base demo. Keycloak conserva un realm `citaflow` que ya exista. En ese caso, configura el cliente y las identidades en el [panel de administración](http://localhost:8081/admin/) a partir de `docker/keycloak/citaflow-realm.json` y configura `CITAFLOW_SUPER_ADMIN_SUBJECT` con el ID real del administrador.
+
+En alpha, configura `CITAFLOW_MASTER_URL`, `CITAFLOW_MASTER_USER`, `CITAFLOW_MASTER_PASSWORD`, `CITAFLOW_OIDC_ISSUER`, `CITAFLOW_OIDC_AUDIENCE` y `CITAFLOW_SUPER_ADMIN_SUBJECT`. Arranca con `mvn -Dspring-boot.run.profiles=alpha spring-boot:run`.
 
 ## Probar con Swagger UI
 
-Antes de iniciar la aplicación, exporta `CITAFLOW_SWAGGER_ENABLED=true`. Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o consulta el [contrato OpenAPI](http://localhost:8080/v3/api-docs).
+Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.
 
+- Para operaciones protegidas en local, selecciona **Authorize**, elige **keycloak**, marca `openid` e inicia sesión como `super-admin` con la contraseña `CITAFLOW_DEMO_LOGIN_PASSWORD` de tu `.env`. Ejecuta `GET /api/v1/me` y comprueba que devuelve `SUPER_ADMIN`. La opción **bearerAuth** permite pegar un access token existente.
 - Para catálogo, disponibilidad y reservas de invitado, abre una operación bajo `/api/v1/public/` y usa **Try it out** y **Execute**.
-- Para operaciones protegidas, selecciona **Authorize**, pega el access token JWT del proveedor OIDC sin el prefijo `Bearer` y prueba primero `GET /api/v1/me`. Después elige una operación permitida para ese usuario.
-- Para el flujo completo, activa una empresa, crea una categoría y un servicio, registra un empleado, asígnale el servicio y configura su turno. Consulta disponibilidad antes de enviar la reserva pública de ejemplo de este documento.
+- Para el flujo completo, activa la empresa demo con el usuario `super-admin`. Luego inicia sesión como `company-admin`, crea un servicio, registra un empleado, asígnale el servicio y configura su turno. En la importación inicial, el `subject` de `employee` es `8d4de62e-4658-4ce5-ad67-c1f21df5c103` y el de `customer` es `8d4de62e-4658-4ce5-ad67-c1f21df5c104`. Los cuatro usuarios locales usan la contraseña demo.
 
-Swagger UI y OpenAPI se habilitan con la misma variable. Los permisos de la API siguen aplicándose al ejecutar llamadas desde la interfaz.
+Si Swagger muestra **Invalid username or password**, comprueba que la página de login esté en `/realms/citaflow/` y que uses `super-admin` con `CITAFLOW_DEMO_LOGIN_PASSWORD`. La consola de Keycloak usa `admin` y `KEYCLOAK_ADMIN_PASSWORD` en el realm `master`. Si cambiaste la contraseña demo tras la primera importación, entra a la consola y actualiza la credencial del usuario en **citaflow → Users → super-admin → Credentials**.
 
 ## Persistencia JPA
 
@@ -39,22 +42,17 @@ El catálogo, los clientes, los empleados y la escritura de citas usan repositor
 
 ## Activar una empresa
 
-Prepara la base vacía `citaflow_tenant_demo` y dos usuarios de MySQL con permisos únicamente sobre esa base. El usuario de migración necesita DDL y DML. El usuario de aplicación necesita DML. Para un slug con guiones, sustituye los guiones por guiones bajos en el nombre de la base.
+El endpoint aprovisiona automáticamente la base y sus usuarios cuando el tenant carece de una conexión explícita bajo `citaflow.tenants`. En Docker Compose, prepara una vez el acceso de aprovisionamiento.
 
-Crea `application-local.yml` fuera del control de versiones y activa el perfil con `SPRING_PROFILES_ACTIVE=local`. La configuración siguiente aplica a la empresa con slug `demo`.
+- Define `CITAFLOW_PROVISIONER_PASSWORD` y `CITAFLOW_TENANT_CREDENTIAL_KEY` en `.env`. Usa una clave aleatoria de al menos 32 bytes y mantenla estable entre reinicios. CitaFlow la usa para recuperar las mismas credenciales de los tenants creados.
+- Con un volumen MySQL nuevo, Compose instala el procedimiento en el primer arranque. Si ya tienes un volumen, ejecuta estos comandos una vez para instalarlo sin reinicializar tus datos.
 
-```yaml
-citaflow:
-  tenants:
-    citaflow_tenant_demo:
-      host: 127.0.0.1:3306
-      user: citaflow_demo_app
-      password: ${CITAFLOW_DEMO_APP_PASSWORD}
-      migration-user: citaflow_demo_migration
-      migration-password: ${CITAFLOW_DEMO_MIGRATION_PASSWORD}
-      # Únicamente para MySQL local sin TLS
-      ssl-mode: DISABLED
+```bash
+docker compose up -d --wait mysql
+docker compose exec mysql bash /docker-entrypoint-initdb.d/02-provisioning.sh
 ```
+
+Reinicia CitaFlow con el perfil `local` y las variables de `.env` cargadas. La cuenta de aprovisionamiento solo puede ejecutar el procedimiento MySQL que crea bases con el prefijo de tenants y concede permisos específicos para la aplicación y Flyway. El tenant `demo` y las conexiones declaradas en `citaflow.tenants` siguen usando sus bases y credenciales preconfiguradas.
 
 Envía esta solicitud con el access token del Super Admin. `adminSubject` debe ser el identificador exacto de una identidad verificada en el proveedor OIDC.
 
@@ -64,15 +62,15 @@ Content-Type: application/json
 Authorization: Bearer <access-token>
 
 {
-  "slug": "demo",
-  "name": "CitaFlow Demo",
+  "slug": "master-barber",
+  "name": "Master Barber",
   "timeZone": "America/Bogota",
   "currency": "COP",
-  "adminSubject": "<sub-del-company-admin>"
+  "adminSubject": "8d4de62e-4658-4ce5-ad67-c1f21df5c102"
 }
 ```
 
-CitaFlow registra el intento, ejecuta Flyway para esa base y activa la empresa junto con su Company Admin inicial y una suscripción Free. Si falla antes de la activación, corrige la causa y repite la solicitud con los mismos datos. En esta primera implementación, el equipo de infraestructura crea la base y las credenciales. En despliegues remotos, conserva el modo TLS predeterminado `VERIFY_IDENTITY` y proporciona las credenciales desde la configuración protegida del entorno. Los pools se abren bajo demanda y el límite predeterminado es de 32 empresas por instancia.
+CitaFlow registra el intento, crea `citaflow_tenant_master_barber` y sus usuarios de MySQL, ejecuta Flyway y activa la empresa con su Company Admin inicial y una suscripción Free. Si falla antes de la activación, corrige la causa y repite la solicitud con los mismos datos. En despliegues remotos, conserva el modo TLS predeterminado `VERIFY_IDENTITY` y proporciona las credenciales desde la configuración protegida del entorno. Los pools se abren bajo demanda y el límite predeterminado es de 32 empresas por instancia.
 
 ## API disponible
 
@@ -112,4 +110,4 @@ Para gestionar la cita, envía `action` con `VIEW`, `CANCEL` o `RESCHEDULE`, inc
 
 Una cita tiene un empleado y un servicio. Cada empleado puede configurar un turno por día y ausencias individuales. La disponibilidad se consulta para una hora concreta. Los identificadores OIDC se asocian explícitamente al registrar un perfil. Incorporar el vínculo entre una reserva de invitado existente y una cuenta requiere un flujo de verificación adicional.
 
-Quedan pendientes las pruebas de integración con MySQL y OIDC, la creación automática de bases y usuarios, la lista de espera, las notificaciones, los pagos, los reportes, marketing e inteligencia artificial.
+Quedan pendientes las pruebas de integración con MySQL y OIDC, la lista de espera, las notificaciones, los pagos, los reportes, marketing e inteligencia artificial.

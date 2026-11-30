@@ -1,0 +1,42 @@
+spring:
+  datasource:
+    url: ${CITAFLOW_MASTER_URL:jdbc:mysql://127.0.0.1:3306/citaflow_master?connectionTimeZone=UTC}
+    username: ${CITAFLOW_MASTER_USER:${MYSQL_USER:citaflow}}
+    password: ${CITAFLOW_MASTER_PASSWORD:${MYSQL_PASSWORD}}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${CITAFLOW_OIDC_ISSUER:${JWT_ISSUER_URI:http://localhost:8081/realms/citaflow}}
+          audiences:
+            - ${CITAFLOW_OIDC_AUDIENCE:citaflow-api}
+
+springdoc:
+  api-docs:
+    enabled: ${CITAFLOW_SWAGGER_ENABLED:true}
+  swagger-ui:
+    enabled: ${CITAFLOW_SWAGGER_ENABLED:true}
+    oauth:
+      client-id: citaflow-swagger
+      use-pkce-with-authorization-code-grant: true
+
+citaflow:
+  super-admin-subject: ${CITAFLOW_SUPER_ADMIN_SUBJECT:8d4de62e-4658-4ce5-ad67-c1f21df5c101}
+  swagger-oauth-issuer: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}
+  provisioning:
+    host: ${CITAFLOW_PROVISIONING_HOST:127.0.0.1:3306}
+    user: ${CITAFLOW_PROVISIONING_USER:citaflow_provisioner}
+    password: ${CITAFLOW_PROVISIONER_PASSWORD:}
+    credential-key: ${CITAFLOW_TENANT_CREDENTIAL_KEY:}
+    ssl-mode: REQUIRED
+  tenants:
+    citaflow_tenant_demo:
+      host: 127.0.0.1:3306
+      user: citaflow_demo_app
+      password: ${CITAFLOW_DEMO_APP_PASSWORD}
+      migration-user: citaflow_demo_migration
+      migration-password: ${CITAFLOW_DEMO_MIGRATION_PASSWORD}
+      ssl-mode: REQUIRED
