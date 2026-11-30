@@ -28,16 +28,21 @@ class PlatformController {
     private final TenantRegistry registry;
     private final TransactionTemplate transactions;
     private final String superAdmin;
+    private final LocalAccounts localAccounts;
+    private final boolean localAuth;
 
     PlatformController(JdbcClient master, TenantRegistry registry, TransactionTemplate transactions,
                        CompanyRepository companies, AccountRepository accounts,
-                       @Value("${citaflow.super-admin-subject:}") String superAdmin) {
+                       @Value("${citaflow.super-admin-subject:}") String superAdmin,
+                       LocalAccounts localAccounts, @Value("${citaflow.auth.mode:local}") String mode) {
         this.master = master;
         this.companies = companies;
         this.accounts = accounts;
         this.registry = registry;
         this.transactions = transactions;
         this.superAdmin = superAdmin;
+        this.localAccounts = localAccounts;
+        this.localAuth = "local".equals(mode);
     }
 
     @GetMapping("/me")
@@ -69,18 +74,26 @@ class PlatformController {
         } catch (DateTimeException | IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid time zone or currency");
         }
+        if (localAuth ? request.admin() == null || request.adminSubject() != null
+                : request.admin() != null || request.adminSubject() == null || request.adminSubject().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide the initial admin for the configured authentication mode");
+        }
+        String adminSubject = localAuth ? "citaflow:company:" + request.slug() : request.adminSubject();
         String database = "citaflow_tenant_" + request.slug().replace('-', '_');
         Company company = transactions.execute(status -> {
             master.sql("""
                     INSERT INTO company (slug, name, zone_id, currency, database_name, initial_admin_subject)
                     VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id
-                    """).params(request.slug(), request.name(), request.timeZone(), request.currency(), database, request.adminSubject()).update();
+                    """).params(request.slug(), request.name(), request.timeZone(), request.currency(), database, adminSubject).update();
             Company registered = company(request.slug(), false);
             String initialAdmin = master.sql("SELECT initial_admin_subject FROM company WHERE id = ?")
                     .param(registered.id()).query(String.class).single();
-            if (!initialAdmin.equals(request.adminSubject()) || !registered.name().equals(request.name()) || !registered.zone().equals(request.timeZone())
+            if (!initialAdmin.equals(adminSubject) || !registered.name().equals(request.name()) || !registered.zone().equals(request.timeZone())
                     || !registered.currency().equals(request.currency())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Company parameters differ from registration");
+            }
+            if (localAuth) {
+                localAccounts.create(adminSubject, request.admin(), false);
             }
             if (!registered.active()) {
                 audit(token, registered, "PROVISION_ATTEMPT");
@@ -97,7 +110,7 @@ class PlatformController {
                     UPDATE company SET status = 'ACTIVE' WHERE id = ? AND status = 'PROVISIONING'
                     """).param(company.id()).update();
             if (activated == 1) {
-                grant(company, request.adminSubject(), Role.COMPANY_ADMIN);
+                grant(company, adminSubject, Role.COMPANY_ADMIN);
                 master.sql("INSERT INTO subscription (company_id, plan_code) VALUES (?, 'FREE')")
                         .param(company.id()).update();
                 audit(token, company, "ACTIVATED");
@@ -120,9 +133,15 @@ class PlatformController {
             audit(token, company, "TENANT_ACCESS");
             return new Access(null, List.of(Role.COMPANY_ADMIN));
         }
+        if (nativeToken(token) && !company.slug().equals(token.getClaimAsString("company"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
         Long id = account(token);
         List<Role> roles = master.sql("SELECT role FROM membership WHERE company_id = ? AND account_id = ?")
                 .params(company.id(), id).query(Role.class).list();
+        if (nativeToken(token)) {
+            roles = roles.stream().filter(role -> role.name().equals(token.getClaimAsString("role"))).toList();
+        }
         if (roles.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
@@ -147,8 +166,16 @@ class PlatformController {
                 .params(token.getSubject(), company.id(), action).update();
     }
 
+    private boolean nativeToken(Jwt token) {
+        return localAuth && LocalTokenConfiguration.ISSUER.equals(token.getClaimAsString("iss"));
+    }
+
     private boolean isSuperAdmin(Jwt token) {
-        return !superAdmin.isBlank() && superAdmin.equals(token.getSubject());
+        if (nativeToken(token)) {
+            return "SUPER_ADMIN".equals(token.getClaimAsString("role")) && localAccounts.findBySubject(token.getSubject())
+                    .filter(account -> account.enabled() && account.superAdmin()).isPresent();
+        }
+        return !localAuth && !superAdmin.isBlank() && superAdmin.equals(token.getSubject());
     }
 
     private void requireSuperAdmin(Jwt token) {
@@ -184,5 +211,5 @@ class PlatformController {
     record CompanyRequest(@NotBlank @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") @Size(max = 48) String slug,
                           @NotBlank @Size(max = 160) String name, @NotBlank @Size(max = 64) String timeZone,
                           @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency,
-                          @NotBlank @Size(max = 255) String adminSubject) {}
+                          @Size(max = 255) String adminSubject, @Valid LocalAccounts.Credentials admin) {}
 }

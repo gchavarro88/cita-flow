@@ -44,7 +44,7 @@ class OpenApiConfiguration {
     @Bean
     OpenApiCustomizer publicBookingSecurity() {
         return api -> api.getPaths().forEach((path, item) -> {
-            if (path.startsWith("/api/v1/public/")) {
+            if (path.startsWith("/api/v1/public/") || path.equals("/api/v1/auth/login")) {
                 item.readOperations().forEach(operation -> operation.setSecurity(List.of()));
             }
         });

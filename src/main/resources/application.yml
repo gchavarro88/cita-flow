@@ -29,3 +29,6 @@ springdoc:
     disable-swagger-default-url: true
   paths-to-match:
     - /api/v1/**
+citaflow:
+  auth:
+    mode: ${CITAFLOW_AUTH_MODE:local}

@@ -14,25 +14,30 @@ mvn -v
 set -a
 . ./.env
 set +a
-docker compose up -d --wait
+docker compose up -d --wait mysql
 mvn -Dspring-boot.run.profiles=local spring-boot:run
 ```
 
 Los primeros dos comandos seleccionan Java 21 en macOS para esta sesión. Comprueba que `mvn -v` indique Java 21. En IntelliJ IDEA, selecciona el JDK 21 en **Settings → Build, Execution, Deployment → Build Tools → Maven → Runner → JRE** cuando ejecutes Maven desde el IDE.
 
-MySQL inicializa `citaflow_master` y prepara la base vacía `citaflow_tenant_demo` con usuarios separados para la aplicación y Flyway. Keycloak importa el realm `citaflow` y el cliente `citaflow-swagger`. Si reutilizas un volumen MySQL inicializado antes de este cambio, ejecuta `docker compose exec mysql bash /docker-entrypoint-initdb.d/01-demo.sh` para preparar la base demo. Keycloak conserva un realm `citaflow` que ya exista. En ese caso, configura el cliente y las identidades en el [panel de administración](http://localhost:8081/admin/) a partir de `docker/keycloak/citaflow-realm.json` y configura `CITAFLOW_SUPER_ADMIN_SUBJECT` con el ID real del administrador.
+MySQL inicializa `citaflow_master` y prepara la base vacía `citaflow_tenant_demo` con usuarios separados para la aplicación y Flyway. Si reutilizas un volumen MySQL inicializado antes de este cambio, ejecuta `docker compose exec mysql bash /docker-entrypoint-initdb.d/01-demo.sh` para preparar la base demo.
 
-En alpha, configura `CITAFLOW_MASTER_URL`, `CITAFLOW_MASTER_USER`, `CITAFLOW_MASTER_PASSWORD`, `CITAFLOW_OIDC_ISSUER`, `CITAFLOW_OIDC_AUDIENCE` y `CITAFLOW_SUPER_ADMIN_SUBJECT`. Arranca con `mvn -Dspring-boot.run.profiles=alpha spring-boot:run`.
+El modo predeterminado usa cuentas de CitaFlow. Configura `CITAFLOW_AUTH_SIGNING_KEY` con al menos 32 bytes en Base64 y define `CITAFLOW_SUPER_ADMIN_EMAIL` y `CITAFLOW_SUPER_ADMIN_PASSWORD` para insertar el Super Admin en el primer arranque. Conserva la clave de firma para mantener la validez de los tokens emitidos.
+
+En alpha, configura las variables `CITAFLOW_MASTER_*` y los secretos de autenticación. El modo anterior sigue disponible con `CITAFLOW_AUTH_MODE=oidc`, `CITAFLOW_OIDC_ISSUER`, `CITAFLOW_OIDC_AUDIENCE` y `CITAFLOW_SUPER_ADMIN_SUBJECT`.
 
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.
 
-- Para operaciones protegidas en local, selecciona **Authorize**, elige **keycloak**, marca `openid` e inicia sesión como `super-admin` con la contraseña `CITAFLOW_DEMO_LOGIN_PASSWORD` de tu `.env`. Ejecuta `GET /api/v1/me` y comprueba que devuelve `SUPER_ADMIN`. La opción **bearerAuth** permite pegar un access token existente.
-- Para catálogo, disponibilidad y reservas de invitado, abre una operación bajo `/api/v1/public/` y usa **Try it out** y **Execute**.
-- Para el flujo completo, activa la empresa demo con el usuario `super-admin`. Luego inicia sesión como `company-admin`, crea un servicio, registra un empleado, asígnale el servicio y configura su turno. En la importación inicial, el `subject` de `employee` es `8d4de62e-4658-4ce5-ad67-c1f21df5c103` y el de `customer` es `8d4de62e-4658-4ce5-ad67-c1f21df5c104`. Los cuatro usuarios locales usan la contraseña demo.
+1. Ejecuta `POST /api/v1/auth/login` con `email`, `password` y `role`. Usa `SUPER_ADMIN` para el administrador global. Para `COMPANY_ADMIN` o `EMPLOYEE`, agrega `company` con el slug.
+2. Copia `accessToken` de la respuesta y pégalo en **Authorize → bearerAuth**. El token dura 15 minutos.
+3. Ejecuta `GET /api/v1/me` para confirmar el acceso y luego prueba las operaciones permitidas.
 
-Si Swagger muestra **Invalid username or password**, comprueba que la página de login esté en `/realms/citaflow/` y que uses `super-admin` con `CITAFLOW_DEMO_LOGIN_PASSWORD`. La consola de Keycloak usa `admin` y `KEYCLOAK_ADMIN_PASSWORD` en el realm `master`. Si cambiaste la contraseña demo tras la primera importación, entra a la consola y actualiza la credencial del usuario en **citaflow → Users → super-admin → Credentials**.
+### Crear usuarios y habilitar Master Barber existente
+
+- `POST /api/v1/companies/{slug}/users` crea un usuario con `role` igual a `EMPLOYEE` o `COMPANY_ADMIN` y un objeto `credentials` con `email`, `name` y `password`. Para empleados puedes incluir `specialization` en el cuerpo. Requiere autorización de administrador de la empresa o Super Admin.
+- Para habilitar el administrador inicial de `master-barber` existente, aplica primero las migraciones arrancando CitaFlow. Genera un hash por cada cuenta con `python3 sql/password_hash.py`. En una sesión de MySQL sobre `citaflow_master`, define `@super_email`, `@super_hash`, `@barber_email` y `@barber_hash`, y ejecuta `SOURCE sql/bootstrap-admins.sql` desde la raíz del proyecto. Si el Super Admin ya se creó por configuración, puedes dejar sus variables SQL sin definir. El script conserva las credenciales ya existentes.
 
 ## Persistencia JPA
 
@@ -54,7 +59,7 @@ docker compose exec mysql bash /docker-entrypoint-initdb.d/02-provisioning.sh
 
 Reinicia CitaFlow con el perfil `local` y las variables de `.env` cargadas. La cuenta de aprovisionamiento solo puede ejecutar el procedimiento MySQL que crea bases con el prefijo de tenants y concede permisos específicos para la aplicación y Flyway. El tenant `demo` y las conexiones declaradas en `citaflow.tenants` siguen usando sus bases y credenciales preconfiguradas.
 
-Envía esta solicitud con el access token del Super Admin. `adminSubject` debe ser el identificador exacto de una identidad verificada en el proveedor OIDC.
+Envía esta solicitud con el access token del Super Admin. Proporciona el correo, el nombre y una contraseña de al menos 12 caracteres para el administrador inicial. En el modo OIDC anterior, se usa `adminSubject` en lugar de `admin`.
 
 ```http
 POST /api/v1/platform/companies
@@ -66,7 +71,7 @@ Authorization: Bearer <access-token>
   "name": "Master Barber",
   "timeZone": "America/Bogota",
   "currency": "COP",
-  "adminSubject": "8d4de62e-4658-4ce5-ad67-c1f21df5c102"
+  "admin": { "email": "admin@masterbarber.example", "name": "Master Barber Admin", "password": "<contraseña-de-al-menos-12-caracteres>" }
 }
 ```
 
@@ -78,6 +83,8 @@ Todas las rutas tienen el prefijo `/api/v1`. Las horas de citas y ausencias usan
 
 | Método y ruta | Acceso y operación |
 | --- | --- |
+| `POST /auth/login` | Público. Autentica una cuenta de CitaFlow y devuelve el token. |
+| `POST /companies/{slug}/users` | Admin. Crea un Company Admin o un empleado. |
 | `GET /me` | Usuario autenticado. Devuelve roles y membresías. |
 | `GET /platform/companies`, `POST /platform/companies` | Super Admin. Lista y activa empresas. |
 | `GET /companies/{slug}/customers`, `POST /companies/{slug}/customers` | Admin. Lista clientes y registra perfiles manuales o asociados a un `subject` verificado. Campos `name`, `email`, `phone`, `subject` opcional. |

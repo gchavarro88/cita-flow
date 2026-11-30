@@ -25,7 +25,7 @@ class SecurityConfiguration {
                     }
                     access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
                                     "/api/v1/public/*/availability").permitAll()
-                            .requestMatchers(HttpMethod.POST, "/api/v1/public/*/appointments",
+                            .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/public/*/appointments",
                                     "/api/v1/public/*/appointments/*/manage").permitAll()
                             .anyRequest().authenticated();
                 })

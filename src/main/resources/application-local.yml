@@ -25,7 +25,7 @@ springdoc:
 
 citaflow:
   super-admin-subject: ${CITAFLOW_SUPER_ADMIN_SUBJECT:8d4de62e-4658-4ce5-ad67-c1f21df5c101}
-  swagger-oauth-issuer: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}
+  swagger-oauth-issuer: ${CITAFLOW_SWAGGER_OAUTH_ISSUER:}
   provisioning:
     host: ${CITAFLOW_PROVISIONING_HOST:127.0.0.1:3306}
     user: ${CITAFLOW_PROVISIONING_USER:citaflow_provisioner}
