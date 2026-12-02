@@ -24,7 +24,8 @@ class SecurityConfiguration {
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
                     access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
-                                    "/api/v1/public/*/availability").permitAll()
+                                    "/api/v1/public/*/availability", "/api/v1/public/*/professionals",
+                                    "/api/v1/public/*/slots").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/public/*/appointments",
                                     "/api/v1/public/*/appointments/*/manage").permitAll()
                             .anyRequest().authenticated();

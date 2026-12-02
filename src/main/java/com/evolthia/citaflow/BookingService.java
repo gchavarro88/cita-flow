@@ -18,6 +18,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -60,6 +61,54 @@ class BookingService {
                 .toList();
     }
 
+    List<Slot> slots(JdbcClient jdbc, Company company, long service, long employee, LocalDate date) {
+        ZoneId zone = ZoneId.of(company.zone());
+        Instant now = Instant.now();
+        Instant limit = now.plus(365, ChronoUnit.DAYS);
+        if (date.isBefore(now.atZone(zone).toLocalDate()) || date.isAfter(limit.atZone(zone).toLocalDate())) {
+            return List.of();
+        }
+        var shift = jdbc.sql("""
+                SELECT sch.starts, sch.ends, s.duration_minutes FROM employee_schedule sch
+                JOIN employee_service es ON es.employee_id = sch.employee_id
+                JOIN service s ON s.id = es.service_id
+                WHERE sch.employee_id = ? AND sch.weekday = ? AND s.id = ?
+                """).params(employee, date.getDayOfWeek().getValue(), service)
+                .query((rs, row) -> new Schedule(rs.getObject(1, LocalTime.class),
+                        rs.getObject(2, LocalTime.class), rs.getInt(3))).optional();
+        if (shift.isEmpty()) return List.of();
+
+        var dayStart = utc(date.atStartOfDay(zone).toInstant());
+        var dayEnd = utc(date.plusDays(1).atStartOfDay(zone).toInstant());
+        var blocked = jdbc.sql("""
+                SELECT starts, ends FROM employee_time_off WHERE employee_id = :employee
+                    AND starts < :dayEnd AND ends > :dayStart
+                UNION ALL
+                SELECT starts, ends FROM appointment WHERE employee_id = :employee AND status IN ('PENDING', 'CONFIRMED')
+                    AND starts < :dayEnd AND ends > :dayStart
+                """).param("employee", employee).param("dayStart", dayStart).param("dayEnd", dayEnd)
+                .query((rs, row) -> new Interval(rs.getObject(1, LocalDateTime.class),
+                        rs.getObject(2, LocalDateTime.class))).list();
+        var schedule = shift.get();
+        var first = date.atTime(schedule.start());
+        if (first.getSecond() != 0) first = first.plusMinutes(1).withSecond(0);
+        var last = date.atTime(schedule.end());
+        var results = new ArrayList<Slot>();
+        for (var local = first; !local.plusMinutes(schedule.minutes()).isAfter(last); local = local.plusMinutes(30)) {
+            var offsets = zone.getRules().getValidOffsets(local);
+            if (offsets.size() != 1) continue;
+            Instant start = local.toInstant(offsets.getFirst());
+            Instant end = start.plusSeconds(schedule.minutes() * 60L);
+            if (!start.isAfter(now) || start.isAfter(limit)
+                    || !end.atZone(zone).getOffset().equals(offsets.getFirst())) continue;
+            if (blocked.stream().noneMatch(period -> period.start().isBefore(utc(end))
+                    && period.end().isAfter(utc(start)))) {
+                results.add(new Slot(local.toLocalTime().toString(), start));
+            }
+        }
+        return results;
+    }
+
     Reservation book(Company company, Access access, Guest guest, Booking request) {
         validateStart(request.start());
         return persistence.write(company.database(), () -> {
@@ -79,11 +128,11 @@ class BookingService {
                     : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
             String token = guest == null ? null : guestToken();
             long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
-                    utc(start), utc(end), offering.price(), AppointmentEntity.Status.CONFIRMED,
+                    utc(start), utc(end), offering.price(), AppointmentEntity.Status.PENDING,
                     token == null ? null : hash(token))).id();
             history(jdbc, id, access, "BOOKED", start);
             return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
-                    start, end, offering.price(), State.CONFIRMED), token);
+                    start, end, offering.price(), State.PENDING), token);
         });
     }
 
@@ -104,6 +153,11 @@ class BookingService {
     Appointment manage(TenantDatabase db, Company company, long id, Access access, Change change) {
         var initial = find(db.jdbc(), id);
         authorize(db.jdbc(), initial, access, change.token(), change.action());
+        boolean employee = access != null && !access.admin() && access.roles().contains(Role.EMPLOYEE);
+        if (employee && change.action() != Action.VIEW && change.action() != Action.COMPLETE
+                && change.action() != Action.CANCEL) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
         if (change.action() == Action.VIEW) {
             return initial.appointment();
         }
@@ -113,8 +167,12 @@ class BookingService {
             var stored = find(jdbc, id);
             authorize(jdbc, stored, access, change.token(), change.action());
             var appointment = stored.appointment();
-            if (appointment.state() != State.CONFIRMED) {
-                throw conflict("Only confirmed appointments can change");
+            if (appointment.employeeId() != initial.appointment().employeeId()) {
+                throw conflict("The appointment changed. Reload before trying again");
+            }
+            if (!active(appointment.state()) && (change.action() == Action.RESCHEDULE
+                    || (!employee && (access == null || !access.admin())))) {
+                throw conflict("Only pending or confirmed appointments can change");
             }
             Instant start = appointment.start();
             Instant end = appointment.end();
@@ -132,18 +190,18 @@ class BookingService {
                     }
                 }
                 case CANCEL -> {
-                    if ((access == null || !access.admin()) && !start.isAfter(Instant.now())) {
+                    if (!employee && (access == null || !access.admin()) && !start.isAfter(Instant.now())) {
                         throw conflict("Past appointments cannot be cancelled by the customer");
                     }
                     next = State.CANCELLED;
                 }
                 case COMPLETE, NO_SHOW -> {
-                    if (start.isAfter(Instant.now())) {
-                        throw conflict("The appointment has not started");
-                    }
                     next = change.action() == Action.COMPLETE ? State.COMPLETED : State.NO_SHOW;
                 }
                 default -> throw new IllegalStateException("Unexpected appointment action");
+            }
+            if (change.action() != Action.RESCHEDULE) {
+                validateTransition(appointment.state(), next);
             }
             appointments.findById(id).orElseThrow()
                     .change(utc(start), utc(end), AppointmentEntity.Status.valueOf(next.name()));
@@ -157,6 +215,99 @@ class BookingService {
             return new Appointment(id, appointment.customerId(), appointment.employeeId(), appointment.serviceId(),
                     start, end, appointment.price(), next);
         });
+    }
+
+    Appointment edit(TenantDatabase db, Company company, long id, Access access, Edit request) {
+        return update(db, company, id, access, request.booking(), request.state());
+    }
+
+    Appointment changeState(TenantDatabase db, Company company, long id, Access access, State state) {
+        return update(db, company, id, access, null, state);
+    }
+
+    private Appointment update(TenantDatabase db, Company company, long id, Access access, Booking booking, State next) {
+        var initial = find(db.jdbc(), id);
+        authorize(db.jdbc(), initial, access, null, Action.COMPLETE);
+        long originalEmployee = initial.appointment().employeeId();
+        long nextEmployee = booking == null ? originalEmployee : booking.employeeId();
+        if (!access.admin() && (originalEmployee != nextEmployee
+                || (next != State.COMPLETED && next != State.CANCELLED))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return persistence.write(company.database(), () -> {
+            JdbcClient jdbc = persistence.jdbc();
+            lockEmployee(Math.min(originalEmployee, nextEmployee));
+            if (originalEmployee != nextEmployee) lockEmployee(Math.max(originalEmployee, nextEmployee));
+            var stored = find(jdbc, id);
+            authorize(jdbc, stored, access, null, Action.COMPLETE);
+            var current = stored.appointment();
+            if (current.employeeId() != originalEmployee) {
+                throw conflict("The appointment is no longer editable");
+            }
+
+            if (next != current.state()) {
+                validateTransition(current.state(), next);
+            } else if (booking == null) {
+                return current;
+            }
+            var input = booking == null
+                    ? new Booking(current.customerId(), originalEmployee, current.serviceId(), current.start())
+                    : booking;
+            long customer = input.customerId() == null ? current.customerId() : input.customerId();
+            boolean serviceChanged = input.serviceId() != current.serviceId();
+            boolean slotChanged = serviceChanged || nextEmployee != originalEmployee || !input.start().equals(current.start());
+            boolean customerChanged = customer != current.customerId();
+            if (!access.admin() && (slotChanged || customerChanged)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            }
+
+            Instant now = Instant.now();
+            if ((slotChanged || customerChanged) && (!current.start().isAfter(now) || !active(next))) {
+                throw conflict("Only future, active appointments can change their details");
+            }
+            if (customerChanged) customerId(jdbc, access, customer);
+
+            BigDecimal price = current.price();
+            Instant end = current.end();
+            boolean reopensFutureSlot = !active(current.state()) && active(next) && input.start().isAfter(now);
+            if (slotChanged || reopensFutureSlot) {
+                validateStart(input.start());
+                var duration = Duration.between(current.start(), current.end());
+                if (serviceChanged) {
+                    var offering = offering(jdbc, input.serviceId());
+                    duration = Duration.ofMinutes(offering.minutes());
+                    price = offering.price();
+                }
+                end = input.start().plus(duration);
+                boolean provides = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
+                        """).params(nextEmployee, input.serviceId()).query(Boolean.class).single();
+                if (!provides || !available(jdbc, company, nextEmployee, input.start(), end, id)) {
+                    throw conflict("Employee is unavailable for this service and time");
+                }
+            }
+
+            appointments.findById(id).orElseThrow().edit(customer, nextEmployee, input.serviceId(),
+                    utc(input.start()), utc(end), price, AppointmentEntity.Status.valueOf(next.name()));
+            history(jdbc, id, access, next == current.state() ? "EDITED" : next.name(), input.start());
+            return new Appointment(id, customer, nextEmployee, input.serviceId(), input.start(), end, price, next);
+        });
+    }
+
+    void validateTransition(State current, State next) {
+        boolean allowed = switch (current) {
+            case PENDING -> next == State.CONFIRMED || next == State.NO_SHOW || next == State.CANCELLED;
+            case CONFIRMED -> next == State.COMPLETED || next == State.CANCELLED;
+            case NO_SHOW -> next == State.CONFIRMED || next == State.CANCELLED;
+            case COMPLETED, CANCELLED -> false;
+        };
+        if (!allowed) {
+            throw conflict("Appointment cannot move from " + current + " to " + next);
+        }
+    }
+
+    private static boolean active(State state) {
+        return state == State.PENDING || state == State.CONFIRMED;
     }
 
     private void authorize(JdbcClient jdbc, Stored stored, Access access, String token, Action action) {
@@ -221,7 +372,7 @@ class BookingService {
     static boolean overlaps(JdbcClient jdbc, long id, Instant start, Instant end, long except) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM appointment WHERE employee_id = ? AND id <> ?
-                AND status = 'CONFIRMED' AND starts < ? AND ends > ?)
+                AND status IN ('PENDING', 'CONFIRMED') AND starts < ? AND ends > ?)
                 """).params(id, except, utc(end), utc(start)).query(Boolean.class).single();
     }
 
@@ -279,10 +430,11 @@ class BookingService {
     }
 
     enum Action { VIEW, RESCHEDULE, CANCEL, COMPLETE, NO_SHOW }
-    enum State { CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
+    enum State { PENDING, CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
 
     record Booking(@Positive Long customerId, @Positive long employeeId, @Positive long serviceId,
                    @NotNull @Schema(example = "2027-01-15T15:30:00Z") Instant start) {}
+    record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
     record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email @Size(max = 254) String email,
                  @Size(max = 40) String phone) {}
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token) {}
@@ -290,5 +442,8 @@ class BookingService {
                        BigDecimal price, State state) {}
     record Reservation(Appointment appointment, String guestToken) {}
     private record Stored(Appointment appointment, byte[] tokenHash) {}
+    record Slot(String time, Instant start) {}
+    private record Schedule(LocalTime start, LocalTime end, int minutes) {}
+    private record Interval(LocalDateTime start, LocalDateTime end) {}
     private record Offering(BigDecimal price, int minutes) {}
 }

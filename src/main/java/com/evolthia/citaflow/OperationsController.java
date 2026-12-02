@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -32,6 +33,24 @@ class OperationsController {
     @GetMapping("/customers")
     List<CatalogService.CustomerView> customers(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.customers(adminCompany(slug, jwt).database());
+    }
+
+    @GetMapping("/assigned-customers")
+    List<AssignedCustomer> assignedCustomers(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        if (!access.roles().contains(Role.EMPLOYEE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return registry.database(company.database()).jdbc().sql("""
+                SELECT DISTINCT c.id, c.name
+                FROM employee e
+                JOIN appointment a ON a.employee_id = e.id
+                JOIN customer c ON c.id = a.customer_id
+                WHERE e.account_id = ?
+                ORDER BY c.name, c.id
+                """).param(access.account())
+                .query((rs, row) -> new AssignedCustomer(rs.getLong("id"), rs.getString("name"))).list();
     }
 
     @PostMapping("/customers")
@@ -72,14 +91,56 @@ class OperationsController {
         catalog.createService(adminCompany(slug, jwt).database(), service);
     }
 
+    @GetMapping("/employees/{employeeId}/services")
+    List<AssignedService> assignedServices(@PathVariable String slug, @PathVariable long employeeId,
+                                          @AuthenticationPrincipal Jwt jwt) {
+        var db = registry.database(adminCompany(slug, jwt).database());
+        return db.jdbc().sql("""
+                SELECT s.id, s.name FROM service s
+                JOIN employee_service es ON es.service_id = s.id
+                WHERE es.employee_id = ? ORDER BY s.name, s.id
+                """).param(employeeId).query((rs, row) ->
+                new AssignedService(rs.getLong("id"), rs.getString("name"))).list();
+    }
+
+    @PostMapping("/employees/{employeeId}/services")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void assignServices(@PathVariable String slug, @PathVariable long employeeId,
+                        @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ServiceAssignments assignments) {
+        saveAssignments(slug, employeeId, jwt, assignments.serviceIds().stream().distinct().sorted().toList());
+    }
+
+    @DeleteMapping("/employees/{employeeId}/services")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeServices(@PathVariable String slug, @PathVariable long employeeId,
+                        @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ServiceAssignments assignments) {
+        var db = registry.database(adminCompany(slug, jwt).database());
+        db.transaction().executeWithoutResult(status -> {
+            lockEmployee(db.jdbc(), employeeId);
+            db.jdbc().sql("""
+                    DELETE FROM employee_service WHERE employee_id = :employee AND service_id IN (:services)
+                    """).param("employee", employeeId).param("services", assignments.serviceIds()).update();
+        });
+    }
+
     @PutMapping("/employees/{employeeId}/services/{serviceId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void assign(@PathVariable String slug, @PathVariable long employeeId, @PathVariable long serviceId,
                 @AuthenticationPrincipal Jwt jwt) {
-        registry.database(adminCompany(slug, jwt).database()).jdbc().sql("""
-                INSERT INTO employee_service (employee_id, service_id) VALUES (?, ?)
-                ON DUPLICATE KEY UPDATE service_id = service_id
-                """).params(employeeId, serviceId).update();
+        saveAssignments(slug, employeeId, jwt, List.of(serviceId));
+    }
+
+    private void saveAssignments(String slug, long employeeId, Jwt jwt, List<Long> serviceIds) {
+        var db = registry.database(adminCompany(slug, jwt).database());
+        db.transaction().executeWithoutResult(status -> {
+            lockEmployee(db.jdbc(), employeeId);
+            for (long serviceId : serviceIds) {
+                db.jdbc().sql("""
+                        INSERT INTO employee_service (employee_id, service_id) VALUES (?, ?)
+                        ON DUPLICATE KEY UPDATE service_id = service_id
+                        """).params(employeeId, serviceId).update();
+            }
+        });
     }
 
     @GetMapping("/employees/{employeeId}/schedule")
@@ -106,6 +167,55 @@ class OperationsController {
                     VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE starts = ?, ends = ?
                     """).params(employeeId, day, shift.start(), shift.end(), shift.start(), shift.end()).update();
         });
+    }
+
+    @PostMapping("/employees/{employeeId}/schedule/groups")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void addScheduleGroup(@PathVariable String slug, @PathVariable long employeeId,
+                          @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ScheduleGroup group) {
+        var db = workforce(slug, employeeId, jwt);
+        validateScheduleGroup(group);
+        db.transaction().executeWithoutResult(status -> {
+            lockEmployee(db.jdbc(), employeeId);
+            for (int day : group.days()) {
+                var existing = db.jdbc().sql("""
+                        SELECT starts, ends FROM employee_schedule WHERE employee_id = ? AND weekday = ?
+                        """).params(employeeId, day).query((rs, row) -> new Shift(
+                        rs.getObject("starts", LocalTime.class), rs.getObject("ends", LocalTime.class))).optional();
+                if (existing.isPresent()) {
+                    if (!existing.get().equals(new Shift(group.start(), group.end()))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "Day already has working hours");
+                    }
+                } else {
+                    db.jdbc().sql("""
+                            INSERT INTO employee_schedule (employee_id, weekday, starts, ends) VALUES (?, ?, ?, ?)
+                            """).params(employeeId, day, group.start(), group.end()).update();
+                }
+            }
+        });
+    }
+
+    @DeleteMapping("/employees/{employeeId}/schedule/groups")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeScheduleGroup(@PathVariable String slug, @PathVariable long employeeId,
+                             @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ScheduleGroup group) {
+        var db = workforce(slug, employeeId, jwt);
+        validateScheduleGroup(group);
+        db.transaction().executeWithoutResult(status -> {
+            lockEmployee(db.jdbc(), employeeId);
+            db.jdbc().sql("""
+                    DELETE FROM employee_schedule WHERE employee_id = :employee AND weekday IN (:days)
+                    AND starts = :start AND ends = :end
+                    """)
+                    .param("employee", employeeId).param("days", group.days())
+                    .param("start", group.start()).param("end", group.end()).update();
+        });
+    }
+
+    private static void validateScheduleGroup(ScheduleGroup group) {
+        if (!group.end().isAfter(group.start())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid working hours");
+        }
     }
 
     @PostMapping("/employees/{employeeId}/time-off")
@@ -152,6 +262,11 @@ class OperationsController {
         return db;
     }
 
+    record AssignedCustomer(long id, String name) {}
+
+    record AssignedService(long id, String name) {}
+    record ServiceAssignments(@NotEmpty @Size(max = 200) List<@NotNull @Positive Long> serviceIds) {}
+
     record Category(@NotBlank @Size(max = 160) String name) {}
     record Service(@Positive Long categoryId, @NotBlank @Size(max = 160) String name,
                    @NotNull @PositiveOrZero @Digits(integer = 10, fraction = 2) BigDecimal price,
@@ -161,6 +276,8 @@ class OperationsController {
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
                    @NotBlank @Size(max = 160) String name, @Email @Size(max = 254) String email,
                    @Size(max = 40) String phone) {}
+    record ScheduleGroup(@NotEmpty @Size(max = 7) Set<@NotNull @Min(1) @Max(7) Integer> days,
+                         @NotNull LocalTime start, @NotNull LocalTime end) {}
     record Shift(@NotNull LocalTime start, @NotNull LocalTime end) {}
     record TimeOff(@NotNull Instant start, @NotNull Instant end) {}
 }

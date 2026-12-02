@@ -40,7 +40,16 @@ public class AppointmentEntity {
     public long id() { return id; }
     public Status status() { return status; }
 
-    public enum Status { CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
+    public enum Status { PENDING, CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
+
+    public void edit(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
+                     BigDecimal price, Status status) {
+        this.customerId = customerId;
+        this.employeeId = employeeId;
+        this.serviceId = serviceId;
+        this.price = price;
+        change(starts, ends, status);
+    }
 
     public void change(LocalDateTime starts, LocalDateTime ends, Status status) {
         this.starts = starts;

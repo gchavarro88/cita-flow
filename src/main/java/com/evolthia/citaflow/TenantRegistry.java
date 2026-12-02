@@ -32,16 +32,22 @@ class TenantRegistry {
 
     void provisionAndMigrate(String name) {
         TenantProvisioner.validateName(name);
-        String prefix = prefix(name);
         var settings = settings(name);
-        TenantProvisioner.Credentials migration;
-        if (environment.containsProperty(prefix + "host")) {
-            migration = new TenantProvisioner.Credentials(environment.getRequiredProperty(prefix + "migration-user"),
-                    environment.getRequiredProperty(prefix + "migration-password"));
-        } else {
-            migration = provisioner.credentials(name, "mig");
+        var migration = migrationCredentials(name);
+        if (!environment.containsProperty(prefix(name) + "host")) {
             provisioner.create(name, settings.application(), migration);
         }
+        migrate(settings, migration);
+    }
+
+    private TenantProvisioner.Credentials migrationCredentials(String name) {
+        String prefix = prefix(name);
+        if (!environment.containsProperty(prefix + "host")) return provisioner.credentials(name, "mig");
+        return new TenantProvisioner.Credentials(environment.getRequiredProperty(prefix + "migration-user"),
+                environment.getRequiredProperty(prefix + "migration-password"));
+    }
+
+    private void migrate(Settings settings, TenantProvisioner.Credentials migration) {
         Flyway.configure().dataSource(settings.url(), migration.username(), migration.password())
                 .locations("classpath:db/tenant").load().migrate();
     }
@@ -67,6 +73,7 @@ class TenantRegistry {
         }
 
         var settings = settings(name);
+        migrate(settings, migrationCredentials(name));
         HikariDataSource pool = new HikariDataSource();
         pool.setJdbcUrl(settings.url());
         pool.setUsername(settings.application().username());

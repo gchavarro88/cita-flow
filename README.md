@@ -100,7 +100,19 @@ Todas las rutas tienen el prefijo `/api/v1`. Las horas de citas y ausencias usan
 | `POST /companies/{slug}/appointments` | Admin o cliente titular. Crea una cita con `employeeId`, `serviceId`, `start` y `customerId` para el admin. |
 | `POST /public/{slug}/appointments` | Invitado. Crea una cita con `guest` y `booking`. Devuelve el token de gestión una sola vez. |
 | `POST /public/{slug}/appointments/{id}/manage` | Invitado. Consulta, cancela o reprograma con su token. |
+| `PATCH /companies/{slug}/appointments/{id}/status` | Admin o empleado asignado. Cambia solo el estado. Cuerpo `{"state":"CONFIRMED"}`. |
 | `POST /companies/{slug}/appointments/{id}/manage` | Admin, empleado asignado o cliente titular. Gestiona la cita según su permiso. |
+
+Las citas nuevas se crean como `PENDING` y bloquean el horario al igual que las confirmadas.
+
+| Estado actual | Estados siguientes |
+| --- | --- |
+| `PENDING` | `CONFIRMED`, `NO_SHOW`, `CANCELLED` |
+| `CONFIRMED` | `COMPLETED`, `CANCELLED` |
+| `NO_SHOW` | `CONFIRMED`, `CANCELLED` |
+| `COMPLETED`, `CANCELLED` | Estado final |
+
+El administrador puede ejecutar todas las transiciones de la tabla. El empleado asignado solo puede ejecutar las que terminan en `COMPLETED` o `CANCELLED`. Una transición inválida devuelve `409 Conflict`.
 
 Ejemplo de reserva pública después de crear y asignar un servicio y un turno compatible.
 

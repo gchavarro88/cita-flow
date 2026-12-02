@@ -4,7 +4,9 @@ import com.evolthia.citaflow.BookingService.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -30,7 +32,7 @@ class BookingController {
     PublicCatalog services(@PathVariable String slug) {
         var company = platform.company(slug, true);
         var services = catalog.services(company.database());
-        return new PublicCatalog(company.currency(), company.zone(), services);
+        return new PublicCatalog(company.name(), company.currency(), company.zone(), services);
     }
 
     @GetMapping("/public/{slug}/availability")
@@ -38,6 +40,27 @@ class BookingController {
         var company = platform.company(slug, true);
         return booking.available(registry.database(company.database()).jdbc(), company, serviceId, start);
     }
+
+    @GetMapping("/public/{slug}/professionals")
+    List<Professional> professionals(@PathVariable String slug, @RequestParam long serviceId) {
+        var company = platform.company(slug, true);
+        return registry.database(company.database()).jdbc().sql("""
+                SELECT e.id, e.name, e.specialization FROM employee e
+                JOIN employee_service es ON es.employee_id = e.id
+                WHERE es.service_id = ? ORDER BY e.name, e.id
+                """).param(serviceId).query((rs, row) ->
+                new Professional(rs.getLong("id"), rs.getString("name"), rs.getString("specialization"))).list();
+    }
+
+    @GetMapping("/public/{slug}/slots")
+    List<Slot> slots(@PathVariable String slug, @RequestParam long serviceId,
+                     @RequestParam long employeeId,
+                     @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        var company = platform.company(slug, true);
+        return booking.slots(registry.database(company.database()).jdbc(), company, serviceId, employeeId, date);
+    }
+
+    record Professional(long id, String name, String specialization) {}
 
     @PostMapping("/public/{slug}/appointments")
     @ResponseStatus(HttpStatus.CREATED)
@@ -70,6 +93,22 @@ class BookingController {
         return booking.book(company, access, null, request).appointment();
     }
 
+    @PutMapping("/companies/{slug}/appointments/{id}")
+    Appointment edit(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
+                     @Valid @RequestBody Edit request) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        return booking.edit(registry.database(company.database()), company, id, access, request);
+    }
+
+    @PatchMapping("/companies/{slug}/appointments/{id}/status")
+    Appointment changeStatus(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
+                             @Valid @RequestBody StatusChange request) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        return booking.changeState(registry.database(company.database()), company, id, access, request.state());
+    }
+
     @PostMapping("/companies/{slug}/appointments/{id}/manage")
     Appointment manage(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
                        @Valid @RequestBody Change request) {
@@ -78,7 +117,9 @@ class BookingController {
         return booking.manage(registry.database(company.database()), company, id, access, request);
     }
 
-    record PublicCatalog(String currency, String timeZone, List<CatalogService.ServiceView> services) {}
+    record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services) {}
+
+    record StatusChange(@NotNull State state) {}
 
     record GuestBooking(@NotNull @Valid Guest guest, @NotNull @Valid Booking booking) {}
 }

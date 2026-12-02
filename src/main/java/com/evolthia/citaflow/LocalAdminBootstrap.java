@@ -17,7 +17,8 @@ class LocalAdminBootstrap {
                                           @Value("${CITAFLOW_SUPER_ADMIN_EMAIL:}") String email,
                                           @Value("${CITAFLOW_SUPER_ADMIN_PASSWORD:}") String password) {
         return arguments -> {
-            if (email.isBlank() && password.isBlank()) {
+            if ((email.isBlank() && password.isBlank())
+                    || accounts.findBySubject(LocalAccounts.SUPER_SUBJECT).isPresent()) {
                 return;
             }
             var credentials = new LocalAccounts.Credentials(email, "Super Admin", password);

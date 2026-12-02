@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
@@ -56,6 +57,18 @@ class PlatformController {
                 WHERE m.account_id = ? AND c.status = 'ACTIVE' ORDER BY c.slug, m.role
                 """).param(id).query().listOfRows());
     }
+
+    @GetMapping("/companies/{slug}/subscription")
+    Subscription subscription(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+        var company = company(slug, true);
+        access(company, token).requireAdmin();
+        return master.sql("SELECT plan_code, started_at FROM subscription WHERE company_id = ?")
+                .param(company.id()).query((rs, row) ->
+                        new Subscription(rs.getString("plan_code"), rs.getTimestamp("started_at").toInstant()))
+                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    record Subscription(String planCode, Instant startedAt) {}
 
     @GetMapping("/platform/companies")
     List<Map<String, Object>> companies(@AuthenticationPrincipal Jwt token) {
