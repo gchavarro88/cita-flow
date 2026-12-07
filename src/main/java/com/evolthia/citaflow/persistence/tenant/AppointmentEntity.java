@@ -3,6 +3,8 @@ package com.evolthia.citaflow.persistence.tenant;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "appointment")
@@ -16,7 +18,10 @@ public class AppointmentEntity {
     private long employeeId;
     @Column(name = "service_id")
     private long serviceId;
+    // DATETIME stores the UTC wall time supplied by BookingService.
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime starts;
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     private LocalDateTime ends;
     private BigDecimal price;
     @Enumerated(EnumType.STRING)
@@ -49,6 +54,10 @@ public class AppointmentEntity {
         this.serviceId = serviceId;
         this.price = price;
         change(starts, ends, status);
+    }
+
+    public void cancel() {
+        this.status = Status.CANCELLED;
     }
 
     public void change(LocalDateTime starts, LocalDateTime ends, Status status) {

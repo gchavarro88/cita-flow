@@ -72,6 +72,12 @@ class BookingController {
         return booking.book(company, null, request.guest(), request.booking());
     }
 
+    @PostMapping("/public/{slug}/appointments/manage")
+    Appointment guestManageByCode(@PathVariable String slug, @Valid @RequestBody Change request) {
+        var company = platform.company(slug, true);
+        return booking.manageByCode(registry.database(company.database()), company, request);
+    }
+
     @PostMapping("/public/{slug}/appointments/{id}/manage")
     Appointment guestManage(@PathVariable String slug, @PathVariable long id, @Valid @RequestBody Change request) {
         var company = platform.company(slug, true);

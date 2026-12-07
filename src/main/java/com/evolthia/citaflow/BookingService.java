@@ -19,8 +19,9 @@ import java.security.SecureRandom;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class BookingService {
+    private static final String CODE_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    private static final String CODE_INDEX = "appointment_guest_token_hash";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SELECT = """
             SELECT id, customer_id, employee_id, service_id, starts, ends, price, status, guest_token_hash
@@ -84,7 +87,7 @@ class BookingService {
                 SELECT starts, ends FROM employee_time_off WHERE employee_id = :employee
                     AND starts < :dayEnd AND ends > :dayStart
                 UNION ALL
-                SELECT starts, ends FROM appointment WHERE employee_id = :employee AND status IN ('PENDING', 'CONFIRMED')
+                SELECT starts, ends FROM appointment WHERE employee_id = :employee AND status <> 'CANCELLED'
                     AND starts < :dayEnd AND ends > :dayStart
                 """).param("employee", employee).param("dayStart", dayStart).param("dayEnd", dayEnd)
                 .query((rs, row) -> new Interval(rs.getObject(1, LocalDateTime.class),
@@ -110,30 +113,57 @@ class BookingService {
     }
 
     Reservation book(Company company, Access access, Guest guest, Booking request) {
-        validateStart(request.start());
-        return persistence.write(company.database(), () -> {
-            JdbcClient jdbc = persistence.jdbc();
-            lockEmployee(request.employeeId());
-            var offering = offering(jdbc, request.serviceId());
-            Instant start = request.start();
-            Instant end = start.plusSeconds(offering.minutes() * 60L);
-            boolean provides = jdbc.sql("""
-                    SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
-                    """).params(request.employeeId(), request.serviceId()).query(Boolean.class).single();
-            if (!provides || !available(jdbc, company, request.employeeId(), start, end, 0)) {
-                throw conflict("Employee is unavailable for this service and time");
+        if (guest == null) {
+            return bookWithCode(company, access, null, request, null);
+        }
+        for (int length = 6; length <= 128; length++) {
+            String code = guestCode(length);
+            try {
+                return bookWithCode(company, access, guest, request, code);
+            } catch (BookingCodeCollision ignored) {
+                // Retry the entire write after rollback with a longer code.
             }
+        }
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Could not allocate booking code");
+    }
 
-            long customer = guest == null ? customerId(jdbc, access, request.customerId())
-                    : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
-            String token = guest == null ? null : guestToken();
-            long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
-                    utc(start), utc(end), offering.price(), AppointmentEntity.Status.PENDING,
-                    token == null ? null : hash(token))).id();
-            history(jdbc, id, access, "BOOKED", start);
-            return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
-                    start, end, offering.price(), State.PENDING), token);
-        });
+    private Reservation bookWithCode(Company company, Access access, Guest guest, Booking request, String code) {
+        validateStart(request.start());
+        byte[] codeHash = code == null ? null : hash(code);
+        try {
+            return persistence.write(company.database(), () -> {
+                JdbcClient jdbc = persistence.jdbc();
+                if (codeHash != null && jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM appointment WHERE guest_token_hash = ?)
+                        """).param(codeHash).query(Boolean.class).single()) {
+                    throw new BookingCodeCollision();
+                }
+                lockEmployee(request.employeeId());
+                var offering = offering(jdbc, request.serviceId());
+                Instant start = request.start();
+                Instant end = start.plusSeconds(offering.minutes() * 60L);
+                boolean provides = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
+                        """).params(request.employeeId(), request.serviceId()).query(Boolean.class).single();
+                if (!provides || !available(jdbc, company, request.employeeId(), start, end, 0)) {
+                    throw conflict("Employee is unavailable for this service and time");
+                }
+
+                long customer = guest == null ? customerId(jdbc, access, request.customerId())
+                        : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
+                long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
+                        utc(start), utc(end), offering.price(), AppointmentEntity.Status.PENDING,
+                        codeHash)).id();
+                history(jdbc, id, access, "BOOKED", start);
+                return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
+                        start, end, offering.price(), State.PENDING), code);
+            });
+        } catch (DataIntegrityViolationException failure) {
+            if (codeHash != null && isBookingCodeConflict(failure)) {
+                throw new BookingCodeCollision();
+            }
+            throw failure;
+        }
     }
 
     List<Appointment> list(JdbcClient jdbc, Access access) {
@@ -148,6 +178,16 @@ class BookingService {
                 """).params(access.roles().contains(Role.EMPLOYEE), access.account(),
                 access.roles().contains(Role.CUSTOMER), access.account()).query(BookingService::read)
                 .list().stream().map(Stored::appointment).toList();
+    }
+
+    Appointment manageByCode(TenantDatabase db, Company company, Change change) {
+        if (change.token() == null || change.token().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Provide the booking code");
+        }
+        long id = db.jdbc().sql("SELECT id FROM appointment WHERE guest_token_hash = ?")
+                .param(hash(change.token())).query(Long.class).optional()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
+        return manage(db, company, id, null, change);
     }
 
     Appointment manage(TenantDatabase db, Company company, long id, Access access, Change change) {
@@ -203,8 +243,12 @@ class BookingService {
             if (change.action() != Action.RESCHEDULE) {
                 validateTransition(appointment.state(), next);
             }
-            appointments.findById(id).orElseThrow()
-                    .change(utc(start), utc(end), AppointmentEntity.Status.valueOf(next.name()));
+            var entity = appointments.findById(id).orElseThrow();
+            if (next == State.CANCELLED) {
+                entity.cancel();
+            } else {
+                entity.change(utc(start), utc(end), AppointmentEntity.Status.valueOf(next.name()));
+            }
             history(jdbc, id, access, switch (change.action()) {
                 case RESCHEDULE -> "RESCHEDULED";
                 case CANCEL -> "CANCELLED";
@@ -218,7 +262,7 @@ class BookingService {
     }
 
     Appointment edit(TenantDatabase db, Company company, long id, Access access, Edit request) {
-        return update(db, company, id, access, request.booking(), request.state());
+        return update(db, company, id, access, request.state() == State.CANCELLED ? null : request.booking(), request.state());
     }
 
     Appointment changeState(TenantDatabase db, Company company, long id, Access access, State state) {
@@ -249,6 +293,12 @@ class BookingService {
                 validateTransition(current.state(), next);
             } else if (booking == null) {
                 return current;
+            }
+            if (next == State.CANCELLED) {
+                appointments.findById(id).orElseThrow().cancel();
+                history(jdbc, id, access, next.name(), current.start());
+                return new Appointment(id, current.customerId(), current.employeeId(), current.serviceId(),
+                        current.start(), current.end(), current.price(), next);
             }
             var input = booking == null
                     ? new Booking(current.customerId(), originalEmployee, current.serviceId(), current.start())
@@ -372,7 +422,7 @@ class BookingService {
     static boolean overlaps(JdbcClient jdbc, long id, Instant start, Instant end, long except) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM appointment WHERE employee_id = ? AND id <> ?
-                AND status IN ('PENDING', 'CONFIRMED') AND starts < ? AND ends > ?)
+                AND status <> 'CANCELLED' AND starts < ? AND ends > ?)
                 """).params(id, except, utc(end), utc(start)).query(Boolean.class).single();
     }
 
@@ -411,11 +461,25 @@ class BookingService {
                 .param(id).param(access == null ? null : access.account()).param(action).param(utc(start)).update();
     }
 
-    private String guestToken() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    private String guestCode(int length) {
+        var code = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            code.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
+        }
+        return code.toString();
     }
+
+    private static boolean isBookingCodeConflict(DataIntegrityViolationException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {
+                String key = violation.getConstraintName();
+                return key != null && (key.equals(CODE_INDEX) || key.endsWith("." + CODE_INDEX));
+            }
+        }
+        return false;
+    }
+
+    private static class BookingCodeCollision extends RuntimeException {}
 
     private byte[] hash(String token) {
         try {
