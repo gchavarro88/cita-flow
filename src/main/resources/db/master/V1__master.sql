@@ -1,0 +1,42 @@
+CREATE TABLE account (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    subject VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL UNIQUE,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+CREATE TABLE company (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    slug VARCHAR(63) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    zone_id VARCHAR(64) NOT NULL,
+    currency CHAR(3) NOT NULL,
+    database_name VARCHAR(64) NOT NULL UNIQUE,
+    initial_admin_subject VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL,
+    status ENUM('PROVISIONING', 'ACTIVE') NOT NULL DEFAULT 'PROVISIONING'
+) ENGINE=InnoDB;
+CREATE TABLE membership (
+    company_id BIGINT NOT NULL,
+    account_id BIGINT NOT NULL,
+    role ENUM('COMPANY_ADMIN', 'EMPLOYEE', 'CUSTOMER') NOT NULL,
+    PRIMARY KEY (company_id, account_id, role),
+    FOREIGN KEY (company_id) REFERENCES company(id),
+    FOREIGN KEY (account_id) REFERENCES account(id)
+) ENGINE=InnoDB;
+CREATE TABLE plan (
+    code VARCHAR(24) PRIMARY KEY
+) ENGINE=InnoDB;
+INSERT INTO plan (code) VALUES ('FREE');
+CREATE TABLE subscription (
+    company_id BIGINT PRIMARY KEY,
+    plan_code VARCHAR(24) NOT NULL,
+    started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id) REFERENCES company(id),
+    FOREIGN KEY (plan_code) REFERENCES plan(code)
+) ENGINE=InnoDB;
+CREATE TABLE platform_audit (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    actor VARCHAR(255) NOT NULL,
+    company_id BIGINT NOT NULL,
+    action VARCHAR(40) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (company_id) REFERENCES company(id)
+) ENGINE=InnoDB;
