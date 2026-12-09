@@ -61,6 +61,13 @@ class OperationsController {
         catalog.saveCustomer(company.database(), account, profile);
     }
 
+    @PutMapping("/customers/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateCustomer(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
+                        @Valid @RequestBody CustomerUpdate input) {
+        catalog.updateCustomer(adminCompany(slug, jwt).database(), id, input);
+    }
+
     @GetMapping("/employees")
     List<CatalogService.EmployeeView> employees(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.employees(adminCompany(slug, jwt).database());
@@ -80,9 +87,28 @@ class OperationsController {
         catalog.createCategory(adminCompany(slug, jwt).database(), category.name());
     }
 
+    @DeleteMapping("/categories/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteCategory(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
+        catalog.deleteCategory(adminCompany(slug, jwt).database(), id);
+    }
+
     @GetMapping("/categories")
     List<CatalogService.CategoryView> categories(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.categories(adminCompany(slug, jwt).database());
+    }
+
+    @PutMapping("/services/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateService(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
+                       @Valid @RequestBody Service service) {
+        catalog.updateService(adminCompany(slug, jwt).database(), id, service);
+    }
+
+    @DeleteMapping("/services/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteService(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
+        catalog.deleteService(adminCompany(slug, jwt).database(), id);
     }
 
     @PostMapping("/services")
@@ -96,11 +122,12 @@ class OperationsController {
                                           @AuthenticationPrincipal Jwt jwt) {
         var db = registry.database(adminCompany(slug, jwt).database());
         return db.jdbc().sql("""
-                SELECT s.id, s.name FROM service s
+                SELECT s.id, s.name, sc.name AS category FROM service s
                 JOIN employee_service es ON es.service_id = s.id
+                LEFT JOIN service_category sc ON sc.id = s.category_id
                 WHERE es.employee_id = ? ORDER BY s.name, s.id
                 """).param(employeeId).query((rs, row) ->
-                new AssignedService(rs.getLong("id"), rs.getString("name"))).list();
+                new AssignedService(rs.getLong("id"), rs.getString("name"), rs.getString("category"))).list();
     }
 
     @PostMapping("/employees/{employeeId}/services")
@@ -264,7 +291,7 @@ class OperationsController {
 
     record AssignedCustomer(long id, String name) {}
 
-    record AssignedService(long id, String name) {}
+    record AssignedService(long id, String name, String category) {}
     record ServiceAssignments(@NotEmpty @Size(max = 200) List<@NotNull @Positive Long> serviceIds) {}
 
     record Category(@NotBlank @Size(max = 160) String name) {}
@@ -276,6 +303,8 @@ class OperationsController {
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
                    @NotBlank @Size(max = 160) String name, @Email @Size(max = 254) String email,
                    @Size(max = 40) String phone) {}
+    record CustomerUpdate(@NotBlank @Size(max = 160) String name, @Email @Size(max = 254) String email,
+                          @Size(max = 40) String phone) {}
     record ScheduleGroup(@NotEmpty @Size(max = 7) Set<@NotNull @Min(1) @Max(7) Integer> days,
                          @NotNull LocalTime start, @NotNull LocalTime end) {}
     record Shift(@NotNull LocalTime start, @NotNull LocalTime end) {}

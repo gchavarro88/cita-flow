@@ -41,6 +41,15 @@ class CatalogService {
         });
     }
 
+    void updateCustomer(String database, long id, OperationsController.CustomerUpdate input) {
+        persistence.write(database, () -> {
+            var customer = customers.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
+            customer.update(input.name(), input.email(), input.phone());
+            return null;
+        });
+    }
+
     List<EmployeeView> employees(String database) {
         return persistence.read(database, () -> employees.findTop200ByOrderById().stream()
                 .map(employee -> new EmployeeView(employee.id(), employee.name(), employee.specialization()))
@@ -59,6 +68,15 @@ class CatalogService {
                 .map(category -> new CategoryView(category.id(), category.name())).toList());
     }
 
+    void deleteCategory(String database, long id) {
+        persistence.write(database, () -> {
+            var category = categories.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
+            categories.delete(category);
+            return null;
+        });
+    }
+
     void createCategory(String database, String name) {
         persistence.write(database, () -> categories.save(new ServiceCategoryEntity(name)));
     }
@@ -68,6 +86,28 @@ class CatalogService {
             var category = service.categoryId() == null ? null : categories.findById(service.categoryId())
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Invalid category"));
             return services.save(new ServiceEntity(category, service.name(), service.price(), service.durationMinutes()));
+        });
+    }
+
+    void updateService(String database, long id, OperationsController.Service input) {
+        persistence.write(database, () -> {
+            var service = services.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Service not found"));
+            var category = input.categoryId() == null ? null : categories.findById(input.categoryId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Invalid category"));
+            service.update(category, input.name(), input.price(), input.durationMinutes());
+            return null;
+        });
+    }
+
+    void deleteService(String database, long id) {
+        persistence.write(database, () -> {
+            var service = services.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Service not found"));
+            persistence.jdbc().sql("DELETE FROM employee_service WHERE service_id = ?").param(id).update();
+            services.delete(service);
+            services.flush();
+            return null;
         });
     }
 

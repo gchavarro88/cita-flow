@@ -19,7 +19,10 @@ import java.security.SecureRandom;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -33,8 +36,10 @@ class BookingService {
     private static final String CODE_INDEX = "appointment_guest_token_hash";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SELECT = """
-            SELECT id, customer_id, employee_id, service_id, starts, ends, price, status, guest_token_hash
-            FROM appointment
+            SELECT a.*, s.name AS service_name, sc.name AS service_category
+            FROM appointment a
+            JOIN service s ON s.id = a.service_id
+            LEFT JOIN service_category sc ON sc.id = s.category_id
             """;
 
     private final TenantPersistence persistence;
@@ -168,16 +173,62 @@ class BookingService {
 
     List<Appointment> list(JdbcClient jdbc, Access access) {
         if (access.admin()) {
-            return jdbc.sql(SELECT + " ORDER BY starts DESC, id DESC LIMIT 200").query(BookingService::read)
+            return jdbc.sql(SELECT + " ORDER BY a.starts DESC, a.id DESC LIMIT 200").query(BookingService::read)
                     .list().stream().map(Stored::appointment).toList();
         }
         return jdbc.sql(SELECT + """
                 WHERE (? AND employee_id IN (SELECT id FROM employee WHERE account_id = ?))
                    OR (? AND customer_id IN (SELECT id FROM customer WHERE account_id = ?))
-                ORDER BY starts DESC, id DESC LIMIT 200
+                ORDER BY a.starts DESC, a.id DESC LIMIT 200
                 """).params(access.roles().contains(Role.EMPLOYEE), access.account(),
                 access.roles().contains(Role.CUSTOMER), access.account()).query(BookingService::read)
                 .list().stream().map(Stored::appointment).toList();
+    }
+
+    AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size) {
+        if (!access.admin() && !access.roles().contains(Role.EMPLOYEE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        if (from.isAfter(to) || from.getYear() < 1001 || to.getYear() > 9998 || page < 0
+                || !List.of(20, 50, 100, 200).contains(size)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid report range or pagination");
+        }
+        ZoneId zone = ZoneId.of(company.zone());
+        var start = utc(from.atStartOfDay(zone).toInstant());
+        var end = utc(to.plusDays(1).atStartOfDay(zone).toInstant());
+        String filter = """
+                WHERE a.starts >= :start AND a.starts < :end
+                  AND (:admin OR a.employee_id IN (SELECT id FROM employee WHERE account_id = :account))
+                """;
+        return persistence.read(company.database(), () -> {
+            var jdbc = persistence.jdbc();
+            Map<LocalDate, Long> activity = new TreeMap<>();
+            Map<State, Long> states = new EnumMap<>(State.class);
+            try (var entries = jdbc.sql("SELECT a.starts, a.status FROM appointment a " + filter)
+                    .param("start", start).param("end", end).param("admin", access.admin())
+                    .param("account", access.account()).query((rs, row) -> new ActivityEntry(
+                            rs.getObject("starts", LocalDateTime.class), State.valueOf(rs.getString("status"))))
+                    .stream()) {
+                entries.forEach(entry -> {
+                    activity.merge(entry.start().toInstant(ZoneOffset.UTC).atZone(zone).toLocalDate(), 1L, Long::sum);
+                    states.merge(entry.state(), 1L, Long::sum);
+                });
+            }
+            long total = activity.values().stream().mapToLong(Long::longValue).sum();
+            var rows = jdbc.sql("""
+                    SELECT a.*, c.name AS customer_name, e.name AS employee_name, s.name AS service_name, sc.name AS service_category
+                    FROM appointment a
+                    JOIN customer c ON c.id = a.customer_id
+                    JOIN employee e ON e.id = a.employee_id
+                    JOIN service s ON s.id = a.service_id
+                    LEFT JOIN service_category sc ON sc.id = s.category_id
+                    """ + filter + " ORDER BY a.starts DESC, a.id DESC LIMIT :size OFFSET :offset")
+                    .param("start", start).param("end", end).param("admin", access.admin())
+                    .param("account", access.account()).param("size", size).param("offset", (long) page * size)
+                    .query((rs, row) -> new ReportRow(read(rs, row).appointment(), rs.getString("customer_name"),
+                            rs.getString("employee_name"), rs.getString("service_name"))).list();
+            return new AppointmentReport(rows, total, activity, states);
+        });
     }
 
     Appointment manageByCode(TenantDatabase db, Company company, Change change) {
@@ -201,7 +252,7 @@ class BookingService {
         if (change.action() == Action.VIEW) {
             return initial.appointment();
         }
-        return persistence.write(company.database(), () -> {
+        return persistence.write(company.database(), () -> {     
             JdbcClient jdbc = persistence.jdbc();
             lockEmployee(initial.appointment().employeeId());
             var stored = find(jdbc, id);
@@ -257,7 +308,7 @@ class BookingService {
                 default -> throw new IllegalStateException("Unexpected appointment action");
             }, start);
             return new Appointment(id, appointment.customerId(), appointment.employeeId(), appointment.serviceId(),
-                    start, end, appointment.price(), next);
+                    start, end, appointment.price(), next, appointment.serviceName(), appointment.serviceCategory());
         });
     }
 
@@ -298,7 +349,7 @@ class BookingService {
                 appointments.findById(id).orElseThrow().cancel();
                 history(jdbc, id, access, next.name(), current.start());
                 return new Appointment(id, current.customerId(), current.employeeId(), current.serviceId(),
-                        current.start(), current.end(), current.price(), next);
+                        current.start(), current.end(), current.price(), next, current.serviceName(), current.serviceCategory());
             }
             var input = booking == null
                     ? new Booking(current.customerId(), originalEmployee, current.serviceId(), current.start())
@@ -445,7 +496,7 @@ class BookingService {
     }
 
     private Stored find(JdbcClient jdbc, long id) {
-        return jdbc.sql(SELECT + " WHERE id = ?").param(id).query(BookingService::read).optional()
+        return jdbc.sql(SELECT + " WHERE a.id = ?").param(id).query(BookingService::read).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
     }
 
@@ -453,7 +504,8 @@ class BookingService {
         return new Stored(new Appointment(rs.getLong("id"), rs.getLong("customer_id"), rs.getLong("employee_id"),
                 rs.getLong("service_id"), rs.getObject("starts", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 rs.getObject("ends", LocalDateTime.class).toInstant(ZoneOffset.UTC), rs.getBigDecimal("price"),
-                State.valueOf(rs.getString("status"))), rs.getBytes("guest_token_hash"));
+                State.valueOf(rs.getString("status")), rs.getString("service_name"),
+                rs.getString("service_category")), rs.getBytes("guest_token_hash"));
     }
 
     private void history(JdbcClient jdbc, long id, Access access, String action, Instant start) {
@@ -503,7 +555,15 @@ class BookingService {
                  @Size(max = 40) String phone) {}
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token) {}
     record Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
-                       BigDecimal price, State state) {}
+                       BigDecimal price, State state, String serviceName, String serviceCategory) {
+        Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
+                    BigDecimal price, State state) {
+            this(id, customerId, employeeId, serviceId, start, end, price, state, null, null);
+        }
+    }
+    record ReportRow(Appointment appointment, String customer, String employee, String service) {}
+    record AppointmentReport(List<ReportRow> rows, long total, Map<LocalDate, Long> activity, Map<State, Long> states) {}
+    private record ActivityEntry(LocalDateTime start, State state) {}
     record Reservation(Appointment appointment, String guestToken) {}
     private record Stored(Appointment appointment, byte[] tokenHash) {}
     record Slot(String time, Instant start) {}

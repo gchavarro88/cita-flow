@@ -91,6 +91,15 @@ class BookingController {
         return booking.list(registry.database(company.database()).jdbc(), access);
     }
 
+    @GetMapping("/companies/{slug}/appointments/report")
+    AppointmentReport report(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        var company = platform.company(slug, true);
+        return booking.report(company, platform.access(company, jwt), from, to, page, size);
+    }
+
     @PostMapping("/companies/{slug}/appointments")
     @ResponseStatus(HttpStatus.CREATED)
     Appointment book(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Booking request) {

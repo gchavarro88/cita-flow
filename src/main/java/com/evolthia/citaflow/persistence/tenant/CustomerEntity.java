@@ -17,6 +17,10 @@ public class CustomerEntity {
     protected CustomerEntity() {}
 
     public CustomerEntity(String name, String email, String phone) {
+        update(name, email, phone);
+    }
+
+    public void update(String name, String email, String phone) {
         this.name = name;
         this.email = email;
         this.phone = phone;

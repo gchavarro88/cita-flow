@@ -26,6 +26,13 @@ public class ServiceEntity {
         this.durationMinutes = durationMinutes;
     }
 
+    public void update(ServiceCategoryEntity category, String name, BigDecimal price, int durationMinutes) {
+        this.category = category;
+        this.name = name;
+        this.price = price;
+        this.durationMinutes = durationMinutes;
+    }
+
     public String categoryName() { return category == null ? null : category.name(); }
 
     public long id() { return id; }
