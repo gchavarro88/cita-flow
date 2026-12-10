@@ -3,7 +3,14 @@ package com.evolthia.citaflow;
 import com.evolthia.citaflow.AppointmentEmailTemplates.Template;
 import com.evolthia.citaflow.PlatformController.Company;
 import jakarta.annotation.PreDestroy;
+import jakarta.activation.DataHandler;
 import jakarta.mail.Message;
+import jakarta.mail.internet.MimeBodyPart;
+import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.util.ByteArrayDataSource;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.HtmlUtils;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.Transport;
@@ -94,12 +101,7 @@ class AppointmentEmails {
         try {
             delivery.execute(() -> {
                 try {
-                    var message = new MimeMessage(smtp);
-                    message.setFrom(new InternetAddress(SENDER));
-                    message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
-                    message.setSubject(email.subject(), StandardCharsets.UTF_8.name());
-                    message.setText(email.text(), StandardCharsets.UTF_8.name());
-                    Transport.send(message, username, password);
+                    deliver(email);
                 } catch (MessagingException | RuntimeException failure) {
                     LOG.warn("Email delivery failed: company={}, appointment={}, event={}, error={}",
                             company, id, event, failure.getClass().getSimpleName());
@@ -108,6 +110,52 @@ class AppointmentEmails {
         } catch (RejectedExecutionException failure) {
             LOG.warn("Email queue unavailable: company={}, appointment={}, event={}", company, id, event);
         }
+    }
+
+    void sendTest(Company company, String address, Template template) {
+        if (smtp == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "SMTP is not configured");
+        }
+        Instant start = Instant.now().plusSeconds(86400);
+        Email sample = message(company, 123, new Recipient("Cliente de ejemplo", address, "Profesional de ejemplo"),
+                start, start.plusSeconds(1800), template);
+        try {
+            deliver(new Email(address, "[Prueba] " + sample.subject(), sample.text(), sample.image()));
+        } catch (MessagingException | RuntimeException failure) {
+            LOG.warn("Test email delivery failed: company={}, error={}", company.slug(), failure.getClass().getSimpleName());
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SMTP did not accept the test message");
+        }
+    }
+
+    private void deliver(Email email) throws MessagingException {
+        var message = new MimeMessage(smtp);
+        message.setFrom(new InternetAddress(SENDER));
+        message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
+        message.setSubject(email.subject(), StandardCharsets.UTF_8.name());
+        if (email.image() == null) {
+            message.setText(email.text(), StandardCharsets.UTF_8.name());
+        } else {
+            var related = new MimeMultipart("related");
+            var html = new MimeBodyPart();
+            html.setContent("<html><body>" + HtmlUtils.htmlEscape(email.text()).replace("\n", "<br>")
+                    + "<p><img src=\"cid:template-image\" alt=\"Imagen de la notificación\""
+                    + " style=\"max-width:100%;height:auto\"></p></body></html>", "text/html; charset=UTF-8");
+            related.addBodyPart(html);
+            var image = new MimeBodyPart();
+            image.setDataHandler(new DataHandler(new ByteArrayDataSource(email.image().data(), email.image().type())));
+            image.setContentID("<template-image>");
+            image.setDisposition(jakarta.mail.Part.INLINE);
+            related.addBodyPart(image);
+            var plain = new MimeBodyPart();
+            plain.setText(email.text(), StandardCharsets.UTF_8.name());
+            var illustrated = new MimeBodyPart();
+            illustrated.setContent(related);
+            var alternatives = new MimeMultipart("alternative");
+            alternatives.addBodyPart(plain);
+            alternatives.addBodyPart(illustrated);
+            message.setContent(alternatives);
+        }
+        Transport.send(message, username, password);
     }
 
     private static Email message(Company company, long id, Recipient recipient,
@@ -123,7 +171,7 @@ class AppointmentEmails {
                 "profesional", recipient.employee(), "cita", Long.toString(id), "dia", DAY.format(localStart),
                 "horario", schedule, "zonaHoraria", company.zone());
         String subject = AppointmentEmailTemplates.render(template.subject(), values).replaceAll("[\r\n]", " ");
-        return new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values));
+        return new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values), template.image());
     }
 
     @PreDestroy
@@ -175,6 +223,6 @@ class AppointmentEmails {
         }
     }
 
-    private record Email(String recipient, String subject, String text) {}
+    private record Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image) {}
     private record Recipient(String name, String email, String employee) {}
 }
