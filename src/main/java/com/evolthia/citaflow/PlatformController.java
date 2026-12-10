@@ -32,10 +32,12 @@ class PlatformController {
     private final LocalAccounts localAccounts;
     private final boolean localAuth;
 
+    private final AppointmentEmails emails;
+
     PlatformController(JdbcClient master, TenantRegistry registry, TransactionTemplate transactions,
                        CompanyRepository companies, AccountRepository accounts,
                        @Value("${citaflow.super-admin-subject:}") String superAdmin,
-                       LocalAccounts localAccounts, @Value("${citaflow.auth.mode:local}") String mode) {
+                       LocalAccounts localAccounts, AppointmentEmails emails, @Value("${citaflow.auth.mode:local}") String mode) {
         this.master = master;
         this.companies = companies;
         this.accounts = accounts;
@@ -43,6 +45,7 @@ class PlatformController {
         this.transactions = transactions;
         this.superAdmin = superAdmin;
         this.localAccounts = localAccounts;
+        this.emails = emails;
         this.localAuth = "local".equals(mode);
     }
 
@@ -167,10 +170,13 @@ class PlatformController {
         Long id = master.sql("SELECT id FROM account WHERE subject = ? AND enabled = TRUE")
                 .param(subject).query(Long.class).optional()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Account is disabled"));
-        master.sql("""
-                INSERT INTO membership (company_id, account_id, role) VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE account_id = account_id
+        int inserted = master.sql("""
+                INSERT IGNORE INTO membership (company_id, account_id, role) VALUES (?, ?, ?)
                 """).params(company.id(), id, role.name()).update();
+        if (inserted == 1 && localAuth && (role == Role.COMPANY_ADMIN || role == Role.EMPLOYEE)) {
+            localAccounts.findBySubject(subject).ifPresent(identity ->
+                    emails.accountCreated(company, identity.email(), identity.name(), role));
+        }
         return id;
     }
 
