@@ -1,0 +1,150 @@
+diff --git a/src/EmailTemplates.jsx b/src/EmailTemplates.jsx
+new file mode 100644
+index 0000000..c6d58bb
+--- /dev/null
++++ b/src/EmailTemplates.jsx
+@@ -0,0 +1,62 @@
++import React, { useState } from 'react'
++import { api } from './api'
++import OperationForm from './OperationForm'
++
++const eventLabels = {
++  BOOKED: 'Reserva agendada',
++  UPDATED: 'Reserva actualizada',
++  CONFIRMED: 'Reserva confirmada',
++  REMINDER: 'Recordatorio',
++  CANCELLED: 'Reserva cancelada',
++  COMPLETED: 'Agradecimiento por cita completada',
++}
++
++export default function EmailTemplates({ templates, session, onExpired, reload }) {
++  const [event, setEvent] = useState('BOOKED')
++  const [resetting, setResetting] = useState(false)
++  const template = templates.find((entry) => entry.event === event)
++  if (!template) return null
++
++  return <div className="email-templates">
++    <section className="panel operation">
++      <label>Tipo de correo
++        <select value={event} onChange={(change) => {
++          setEvent(change.target.value)
++          setResetting(false)
++        }}>
++          {templates.map((entry) => (
++            <option key={entry.event} value={entry.event}>{eventLabels[entry.event]}</option>
++          ))}
++        </select>
++      </label>
++      {event === 'REMINDER' && <p>El envío automático de recordatorios aún no está habilitado.</p>}
++    </section>
++    <OperationForm key={JSON.stringify(template)} title={eventLabels[event]}
++      success="Plantilla guardada para tu empresa." onExpired={onExpired} onSuccess={reload}
++      submit={(fields, signal) => {
++        const subject = fields.get('subject').trim()
++        const body = fields.get('body').trim()
++        if (!subject || !body) throw new Error('Escribe el asunto y el mensaje.')
++        for (const [, variable] of (subject + '\n' + body).matchAll(/\{\{\s*([^{}]+?)\s*}}/g)) {
++          if (!template.variables.includes(variable)) throw new Error(`La variable «${variable}» no está disponible.`)
++        }
++        return api.saveEmailTemplate(session, event, { subject, body }, signal)
++      }}>
++      <p>{template.customized ? 'Plantilla personalizada' : 'Plantilla predeterminada'}</p>
++      <label>Asunto<input name="subject" defaultValue={template.subject} maxLength={200} required /></label>
++      <label>Mensaje<textarea name="body" defaultValue={template.body} maxLength={8000} rows={14} required /></label>
++      <p>Usa estas variables en el asunto o el mensaje para insertar los datos de cada cita.</p>
++      <div className="template-variables">{template.variables.map((name) => <code key={name}>{`{{${name}}}`}</code>)}</div>
++    </OperationForm>
++    {template.customized && !resetting && <button type="button" title="Recuperar el asunto y el mensaje predeterminados"
++      onClick={() => setResetting(true)}>Restaurar plantilla predeterminada</button>}
++    {template.customized && resetting && <OperationForm key={event} title="Restaurar plantilla predeterminada"
++      button="Restaurar plantilla" icon="refresh" success="Plantilla predeterminada restaurada."
++      onExpired={onExpired} onCancel={() => setResetting(false)} onSuccess={() => {
++        setResetting(false)
++        reload()
++      }} submit={(_, signal) => api.resetEmailTemplate(session, event, signal)}>
++      <p>Se reemplazará el asunto y el mensaje personalizados de este correo.</p>
++    </OperationForm>}
++  </div>
++}
+diff --git a/src/Workspace.jsx b/src/Workspace.jsx
+index 03b2f35..8b442ea 100644
+--- a/src/Workspace.jsx
++++ b/src/Workspace.jsx
+@@ -1,3 +1,4 @@
++import EmailTemplates from './EmailTemplates'
+ import { groupSchedule, weekdays } from './WeeklySchedule'
+ import { useToast } from './Toast'
+ import { appointmentService, serviceLabel } from './serviceLabels'
+@@ -21,7 +22,7 @@ import { showDate } from './dates'
+ 
+ export const workspacePages = {
+   SUPER_ADMIN: ['Empresas'],
+-  COMPANY_ADMIN: ['Dashboard', 'Agenda', 'Clientes', 'Empleados', 'Servicios', 'Retención', 'Reportes', 'Suscripciones'],
++  COMPANY_ADMIN: ['Dashboard', 'Agenda', 'Clientes', 'Empleados', 'Servicios', 'Retención', 'Reportes', 'Suscripciones', 'Plantillas de correo'],
+   EMPLOYEE: ['Dashboard', 'Agenda', 'Clientes', 'Reportes'],
+ }
+ 
+@@ -44,6 +45,7 @@ async function loadPage(page, session, signal) {
+       const [catalog, categories] = await Promise.all([api.serviceCatalog(session, signal), api.categories(session, signal)])
+       return { catalog, categories }
+     }
++    case 'Plantillas de correo': return { templates: await api.emailTemplates(session, signal) }
+     case 'Suscripciones': return { subscription: await api.subscription(session, signal) }
+     case 'Reportes': {
+       const [catalog, customers, employees] = await Promise.all([
+@@ -197,7 +199,10 @@ export default function Workspace({ page, session, onLogout, onPasswordChanged,
+         <ServiceSetup session={session} categories={data.categories} catalog={data.catalog} reload={reload} onExpired={onExpired} />
+       )}
+       {data && page === 'Reportes' && <AppointmentReports session={session} data={data} onExpired={onExpired} />}
+-      {data && page !== 'Servicios' && page !== 'Reportes' && <Page page={page} data={data} role={session.role} onNavigate={onNavigate} onCreate={admin ? openAppointment : undefined}
++      {data?.templates && page === 'Plantillas de correo' && (
++        <EmailTemplates templates={data.templates} session={session} onExpired={onExpired} reload={reload} />
++      )}
++      {data && page !== 'Plantillas de correo' && page !== 'Servicios' && page !== 'Reportes' && <Page page={page} data={data} role={session.role} onNavigate={onNavigate} onCreate={admin ? openAppointment : undefined}
+         onDetails={setDetails} onEditCustomer={setCustomerToEdit}
+         onSelect={(row) => { setCreating(false); setSelected(row) }} />}
+     </>
+diff --git a/src/api.js b/src/api.js
+index 33ba43b..eca8985 100644
+--- a/src/api.js
++++ b/src/api.js
+@@ -67,6 +67,11 @@ export const api = {
+   updateCustomer: (session, id, body, signal) => companyRequest(session, `customers/${id}`, signal, body, 'PUT'),
+   createEmployee: (session, body, signal) => companyRequest(session, 'employees/local', signal, body),
+   employees: (session, signal) => companyRequest(session, 'employees', signal),
++  emailTemplates: (session, signal) => companyRequest(session, 'appointment-email-templates', signal),
++  saveEmailTemplate: (session, event, body, signal) =>
++    companyRequest(session, `appointment-email-templates/${event}`, signal, body, 'PUT'),
++  resetEmailTemplate: (session, event, signal) =>
++    companyRequest(session, `appointment-email-templates/${event}`, signal, undefined, 'DELETE'),
+   subscription: (session, signal) => companyRequest(session, 'subscription', signal),
+   serviceCatalog: (session, signal) => companyRequest(session, 'services', signal),
+   categories: (session, signal) => companyRequest(session, 'categories', signal),
+diff --git a/src/styles.css b/src/styles.css
+index 8ff4ca5..9df37b6 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -16,13 +16,13 @@
+ 
+ * { box-sizing: border-box; }
+ body { margin: 0; min-width: 300px; zoom: var(--interface-scale); }
+-button, input, select { font: inherit; }
+-button, input, select { border: 1px solid #bdcfc6; border-radius: 10px; padding: .75rem .85rem; }
++button, input, select, textarea { font: inherit; }
++button, input, select, textarea { border: 1px solid #bdcfc6; border-radius: 10px; padding: .75rem .85rem; }
+ button { background: #fff; color: inherit; cursor: pointer; font-weight: 650; }
+ button:hover:not(:disabled) { border-color: var(--accent); }
+ button:disabled { cursor: not-allowed; opacity: .6; }
+ :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+-input, select { width: 100%; background: var(--inset); color: inherit; border-color: #71776d; }
++input, select, textarea { width: 100%; background: var(--inset); color: inherit; border-color: #71776d; }
+ label { display: grid; gap: .45rem; font-size: .9rem; font-weight: 620; }
+ form, fieldset { display: grid; gap: 1rem; }
+ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+@@ -459,3 +459,6 @@ button.agenda-event:has(> .button-icon) { display: grid; justify-content: stretc
+ input.locked-service-category:disabled {
+   background: var(--border); color: var(--muted); cursor: not-allowed; opacity: 1;
+ }
++
++.email-templates textarea { resize: vertical; }
++.email-templates .template-variables { display: flex; flex-wrap: wrap; gap: .5rem; }

@@ -7,4 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface ServiceRepository extends JpaRepository<ServiceEntity, Long> {
     @EntityGraph(attributePaths = "category")
     List<ServiceEntity> findTop200ByOrderById();
+
+    @EntityGraph(attributePaths = "category")
+    List<ServiceEntity> findAllByOrderById();
 }

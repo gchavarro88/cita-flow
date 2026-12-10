@@ -30,6 +30,25 @@ class OperationsController {
         this.catalog = catalog;
     }
 
+    @GetMapping("/appointment-email-templates")
+    List<AppointmentEmailTemplates.View> emailTemplates(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        return AppointmentEmailTemplates.list(registry.database(adminCompany(slug, jwt).database()).jdbc());
+    }
+
+    @PutMapping("/appointment-email-templates/{event}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveEmailTemplate(@PathVariable String slug, @PathVariable AppointmentEmails.Event event,
+                           @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AppointmentEmailTemplates.Template input) {
+        AppointmentEmailTemplates.save(registry.database(adminCompany(slug, jwt).database()).jdbc(), event, input);
+    }
+
+    @DeleteMapping("/appointment-email-templates/{event}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resetEmailTemplate(@PathVariable String slug, @PathVariable AppointmentEmails.Event event,
+                            @AuthenticationPrincipal Jwt jwt) {
+        AppointmentEmailTemplates.reset(registry.database(adminCompany(slug, jwt).database()).jdbc(), event);
+    }
+
     @GetMapping("/customers")
     List<CatalogService.CustomerView> customers(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.customers(adminCompany(slug, jwt).database());
@@ -96,6 +115,13 @@ class OperationsController {
     @GetMapping("/categories")
     List<CatalogService.CategoryView> categories(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.categories(adminCompany(slug, jwt).database());
+    }
+
+    @GetMapping("/services")
+    BookingController.PublicCatalog serviceCatalog(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        var company = adminCompany(slug, jwt);
+        return new BookingController.PublicCatalog(company.name(), company.currency(), company.zone(),
+                catalog.allServices(company.database()));
     }
 
     @PutMapping("/services/{id}")
