@@ -8,6 +8,7 @@ import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.web.bind.annotation.*;
@@ -50,11 +51,25 @@ class LocalLoginController {
                 .body(new Session(token, "Bearer", TOKEN_SECONDS, account.name(), account.email(), input.role(), company));
     }
 
+    @PutMapping("/password")
+    ResponseEntity<Void> changePassword(@AuthenticationPrincipal Jwt token,
+                                        @Valid @RequestBody PasswordChange input) {
+        accounts.changePassword(token.getSubject(), input.currentPassword(), input.newPassword());
+        return ResponseEntity.noContent().build();
+    }
+
     private ResponseStatusException invalidCredentials() {
         return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
     }
 
     enum Role { SUPER_ADMIN, COMPANY_ADMIN, EMPLOYEE }
+    record PasswordChange(@NotBlank @Size(max = 128) String currentPassword,
+                          @NotBlank @Size(min = 8, max = 128) String newPassword) {
+        @Override
+        public String toString() {
+            return "PasswordChange[redacted]";
+        }
+    }
     record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 128) String password,
                  @NotNull Role role, @Size(max = 48) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") String company) {}
     record Session(String accessToken, String tokenType, long expiresIn, String name, String email, Role role,

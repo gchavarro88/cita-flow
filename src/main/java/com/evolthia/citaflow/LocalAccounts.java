@@ -54,6 +54,25 @@ class LocalAccounts {
         return find("a.subject = ?", subject);
     }
 
+    void changePassword(String subject, String currentPassword, String newPassword) {
+        var account = findBySubject(subject).filter(Identity::enabled)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (!passwords.matches(currentPassword, account.hash())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Incorrect current password");
+        }
+        if (currentPassword.equals(newPassword)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "New password must differ");
+        }
+        int updated = master.sql("""
+                UPDATE local_credential l JOIN account a ON a.id = l.account_id
+                SET l.password_hash = ?
+                WHERE l.account_id = ? AND l.password_hash = ? AND a.enabled = TRUE
+                """).params(passwords.encode(newPassword), account.id(), account.hash()).update();
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Account changed during password update");
+        }
+    }
+
     private Optional<Identity> find(String condition, String value) {
         return master.sql("""
                 SELECT a.id, a.subject, a.enabled, l.email, l.display_name, l.password_hash, l.super_admin
@@ -68,7 +87,7 @@ class LocalAccounts {
     }
 
     record Credentials(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 160) String name,
-                       @NotBlank @Size(min = 12, max = 128) String password) {}
+                       @NotBlank @Size(min = 8, max = 128) String password) {}
     record Identity(long id, String subject, boolean enabled, String email, String name, String hash,
                     boolean superAdmin) {}
 }
