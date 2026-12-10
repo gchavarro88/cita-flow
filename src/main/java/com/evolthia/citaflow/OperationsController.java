@@ -24,10 +24,16 @@ class OperationsController {
     private final TenantRegistry registry;
     private final CatalogService catalog;
 
-    OperationsController(PlatformController platform, TenantRegistry registry, CatalogService catalog) {
+    private final LocalAccounts accounts;
+    private final AppointmentEmails emails;
+
+    OperationsController(PlatformController platform, TenantRegistry registry, CatalogService catalog,
+                         LocalAccounts accounts, AppointmentEmails emails) {
         this.platform = platform;
         this.registry = registry;
         this.catalog = catalog;
+        this.accounts = accounts;
+        this.emails = emails;
     }
 
     @GetMapping("/appointment-email-templates")
@@ -38,8 +44,21 @@ class OperationsController {
     @PutMapping("/appointment-email-templates/{event}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void saveEmailTemplate(@PathVariable String slug, @PathVariable AppointmentEmails.Event event,
-                           @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AppointmentEmailTemplates.Template input) {
+                           @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AppointmentEmailTemplates.Input input) {
         AppointmentEmailTemplates.save(registry.database(adminCompany(slug, jwt).database()).jdbc(), event, input);
+    }
+
+    @PostMapping("/appointment-email-templates/{event}/test")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void testEmailTemplate(@PathVariable String slug, @PathVariable AppointmentEmails.Event event,
+                           @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AppointmentEmailTemplates.Input input) {
+        var company = adminCompany(slug, jwt);
+        String address = accounts.findBySubject(jwt.getSubject()).filter(LocalAccounts.Identity::enabled)
+                .map(LocalAccounts.Identity::email).filter(email -> !email.isBlank())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "The administrator account has no email address"));
+        var saved = AppointmentEmailTemplates.resolve(registry.database(company.database()).jdbc(), event);
+        emails.sendTest(company, address, AppointmentEmailTemplates.draft(input, saved.image()));
     }
 
     @DeleteMapping("/appointment-email-templates/{event}")

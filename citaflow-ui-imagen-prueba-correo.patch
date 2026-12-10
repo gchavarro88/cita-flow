@@ -1,0 +1,147 @@
+diff --git a/src/EmailTemplates.jsx b/src/EmailTemplates.jsx
+index c6d58bb..540854c 100644
+--- a/src/EmailTemplates.jsx
++++ b/src/EmailTemplates.jsx
+@@ -11,6 +11,28 @@ const eventLabels = {
+   COMPLETED: 'Agradecimiento por cita completada',
+ }
+ 
++async function templateInput(fields, variables) {
++  const subject = fields.get('subject').trim()
++  const body = fields.get('body').trim()
++  if (!subject || !body) throw new Error('Escribe el asunto y el mensaje.')
++  for (const [, variable] of (subject + '\n' + body).matchAll(/\{\{\s*([^{}]+?)\s*}}/g)) {
++    if (!variables.includes(variable)) throw new Error(`La variable «${variable}» no está disponible.`)
++  }
++  const file = fields.get('image')
++  const input = { subject, body, removeImage: fields.has('removeImage') }
++  if (!file?.name) return input
++  if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 512 * 1024 || !file.size) {
++    throw new Error('Selecciona una imagen PNG o JPG de hasta 512 KB.')
++  }
++  input.image = await new Promise((resolve, reject) => {
++    const reader = new FileReader()
++    reader.onload = () => resolve(reader.result.split(',')[1])
++    reader.onerror = () => reject(new Error('No pudimos leer la imagen seleccionada.'))
++    reader.readAsDataURL(file)
++  })
++  return input
++}
++
+ export default function EmailTemplates({ templates, session, onExpired, reload }) {
+   const [event, setEvent] = useState('BOOKED')
+   const [resetting, setResetting] = useState(false)
+@@ -33,18 +55,40 @@ export default function EmailTemplates({ templates, session, onExpired, reload }
+     </section>
+     <OperationForm key={JSON.stringify(template)} title={eventLabels[event]}
+       success="Plantilla guardada para tu empresa." onExpired={onExpired} onSuccess={reload}
+-      submit={(fields, signal) => {
+-        const subject = fields.get('subject').trim()
+-        const body = fields.get('body').trim()
+-        if (!subject || !body) throw new Error('Escribe el asunto y el mensaje.')
+-        for (const [, variable] of (subject + '\n' + body).matchAll(/\{\{\s*([^{}]+?)\s*}}/g)) {
+-          if (!template.variables.includes(variable)) throw new Error(`La variable «${variable}» no está disponible.`)
++      submit={async (fields, signal) => {
++        const input = await templateInput(fields, template.variables)
++        try {
++          await api.saveEmailTemplate(session, event, input, signal)
++        } catch (error) {
++          if (error.status === 400 && input.image) throw new Error('Usa una imagen PNG o JPG válida de máximo 2048 × 2048 píxeles.')
++          throw error
+         }
+-        return api.saveEmailTemplate(session, event, { subject, body }, signal)
++      }}
++      secondaryAction={{
++        label: 'Probar plantilla',
++        title: 'Enviar la plantilla actual a tu correo de administrador',
++        success: 'Correo de prueba enviado a tu dirección de administrador.',
++        submit: async (fields, signal) => {
++          const input = await templateInput(fields, template.variables)
++          try {
++            await api.testEmailTemplate(session, event, input, signal)
++          } catch (error) {
++            if (error.status === 400 && input.image) throw new Error('Usa una imagen PNG o JPG válida de máximo 2048 × 2048 píxeles.')
++            if (error.status === 422) throw new Error('Tu cuenta de administrador no tiene un correo registrado.')
++            if (error.status === 503) throw new Error('El envío de correo aún no está configurado.')
++            if (error.status === 502) throw new Error('No pudimos enviar el correo de prueba. Revisa la configuración SMTP.')
++            throw error
++          }
++        },
+       }}>
+       <p>{template.customized ? 'Plantilla personalizada' : 'Plantilla predeterminada'}</p>
+       <label>Asunto<input name="subject" defaultValue={template.subject} maxLength={200} required /></label>
+       <label>Mensaje<textarea name="body" defaultValue={template.body} maxLength={8000} rows={14} required /></label>
++      <label>Imagen del correo (opcional)
++        <input type="file" name="image" accept="image/png,image/jpeg" />
++        <small>PNG o JPG de hasta 512 KB y 2048 × 2048 píxeles.</small>
++      </label>
++      {template.hasImage && <label>Quitar la imagen guardada<input type="checkbox" name="removeImage" /></label>}
+       <p>Usa estas variables en el asunto o el mensaje para insertar los datos de cada cita.</p>
+       <div className="template-variables">{template.variables.map((name) => <code key={name}>{`{{${name}}}`}</code>)}</div>
+     </OperationForm>
+@@ -56,7 +100,7 @@ export default function EmailTemplates({ templates, session, onExpired, reload }
+         setResetting(false)
+         reload()
+       }} submit={(_, signal) => api.resetEmailTemplate(session, event, signal)}>
+-      <p>Se reemplazará el asunto y el mensaje personalizados de este correo.</p>
++      <p>Se recuperarán el asunto y el mensaje predeterminados y se quitará la imagen guardada.</p>
+     </OperationForm>}
+   </div>
+ }
+diff --git a/src/OperationForm.jsx b/src/OperationForm.jsx
+index bd2a0cd..c8ca17f 100644
+--- a/src/OperationForm.jsx
++++ b/src/OperationForm.jsx
+@@ -2,7 +2,7 @@ import { invalidField, useToast } from './Toast'
+ import ButtonIcon from './ButtonIcon'
+ import React, { useEffect, useRef, useState } from 'react'
+ 
+-export default function OperationForm({ title, children, submit, success, onSuccess, onExpired, onCancel, disabled = false, button = 'Guardar', icon = 'save' }) {
++export default function OperationForm({ title, children, submit, success, onSuccess, onExpired, onCancel, disabled = false, button = 'Guardar', icon = 'save', secondaryAction }) {
+   const [busy, setBusy] = useState(false)
+   const notify = useToast()
+   const pending = useRef(null)
+@@ -24,11 +24,16 @@ export default function OperationForm({ title, children, submit, success, onSucc
+     pending.current = controller
+     setBusy(true)
+     try {
+-      const submitted = await submit(new FormData(form), signal)
++      const action = event.nativeEvent.submitter?.value === 'secondary' && secondaryAction
++      const submitted = await (action ? action.submit : submit)(new FormData(form), signal)
+       if (!signal.aborted && submitted !== false) {
+-        form.reset()
+-        if (success) notify('success', success)
+-        onSuccess?.()
++        if (action) {
++          notify('success', action.success)
++        } else {
++          form.reset()
++          if (success) notify('success', success)
++          onSuccess?.()
++        }
+       }
+     } catch (error) {
+       if (!signal.aborted) {
+@@ -48,6 +53,9 @@ export default function OperationForm({ title, children, submit, success, onSucc
+         {children}
+         <div className="create-actions">
+           <button title={button} type="submit" className="primary"><ButtonIcon name={icon} />{busy ? 'Procesando…' : button}</button>
++          {secondaryAction && <button title={secondaryAction.title} type="submit" value="secondary">
++            <ButtonIcon name="arrow" />{secondaryAction.label}
++          </button>}
+           {onCancel && <button title="Cancelar y cerrar el formulario" type="button" onClick={onCancel}><ButtonIcon name="close" />Cancelar</button>}
+         </div>
+       </fieldset>
+diff --git a/src/api.js b/src/api.js
+index eca8985..b82bb25 100644
+--- a/src/api.js
++++ b/src/api.js
+@@ -70,6 +70,8 @@ export const api = {
+   emailTemplates: (session, signal) => companyRequest(session, 'appointment-email-templates', signal),
+   saveEmailTemplate: (session, event, body, signal) =>
+     companyRequest(session, `appointment-email-templates/${event}`, signal, body, 'PUT'),
++  testEmailTemplate: (session, event, body, signal) =>
++    companyRequest(session, `appointment-email-templates/${event}/test`, signal, body, 'POST'),
+   resetEmailTemplate: (session, event, signal) =>
+     companyRequest(session, `appointment-email-templates/${event}`, signal, undefined, 'DELETE'),
+   subscription: (session, signal) => companyRequest(session, 'subscription', signal),
