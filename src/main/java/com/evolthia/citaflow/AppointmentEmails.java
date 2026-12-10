@@ -1,0 +1,180 @@
+package com.evolthia.citaflow;
+
+import com.evolthia.citaflow.AppointmentEmailTemplates.Template;
+import com.evolthia.citaflow.PlatformController.Company;
+import jakarta.annotation.PreDestroy;
+import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
+import jakarta.mail.Session;
+import jakarta.mail.Transport;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+@Component
+class AppointmentEmails {
+    private static final Logger LOG = LoggerFactory.getLogger(AppointmentEmails.class);
+    private static final String SENDER = "info@evolthia.com";
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern(
+            "EEEE d 'de' MMMM 'de' uuuu", Locale.forLanguageTag("es-CO"));
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
+    private final Session smtp;
+    private final String username;
+    private final String password;
+    private final ThreadPoolExecutor delivery = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(128), task -> new Thread(task, "appointment-email"));
+
+    AppointmentEmails(@Value("${SPRING_MAIL_HOST:}") String host,
+                      @Value("${SPRING_MAIL_PORT:587}") int port,
+                      @Value("${SPRING_MAIL_USERNAME:}") String username,
+                      @Value("${SPRING_MAIL_PASSWORD:}") String password) {
+        this.username = username;
+        this.password = password;
+        if (host.isBlank()) {
+            smtp = null;
+            return;
+        }
+        if (username.isBlank() || password.isBlank()) {
+            throw new IllegalArgumentException("SMTP credentials are required when SPRING_MAIL_HOST is set");
+        }
+        Properties properties = new Properties();
+        properties.setProperty("mail.smtp.host", host);
+        properties.setProperty("mail.smtp.port", Integer.toString(port));
+        properties.setProperty("mail.smtp.auth", "true");
+        properties.setProperty("mail.smtp.starttls.enable", "true");
+        properties.setProperty("mail.smtp.starttls.required", "true");
+        properties.setProperty("mail.smtp.ssl.checkserveridentity", "true");
+        properties.setProperty("mail.smtp.connectiontimeout", "5000");
+        properties.setProperty("mail.smtp.timeout", "5000");
+        properties.setProperty("mail.smtp.writetimeout", "5000");
+        smtp = Session.getInstance(properties);
+    }
+
+    void afterCommit(JdbcClient jdbc, Company company, long id, long customer, long employee,
+                     Instant start, Instant end, Event event) {
+        if (smtp == null) return;
+
+        jdbc.sql("""
+                SELECT c.name AS customer, c.email, e.name AS employee
+                FROM customer c CROSS JOIN employee e
+                WHERE c.id = ? AND e.id = ?
+                """).params(customer, employee).query((rs, row) -> new Recipient(
+                        rs.getString("customer"), rs.getString("email"), rs.getString("employee")))
+                .optional().filter(recipient -> recipient.email() != null && !recipient.email().isBlank())
+                .ifPresent(recipient -> {
+                    var template = AppointmentEmailTemplates.resolve(jdbc, event);
+                    Email message = message(company, id, recipient, start, end, template);
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            send(message, company.slug(), id, event);
+                        }
+                    });
+                });
+    }
+
+    private void send(Email email, String company, long id, Event event) {
+        try {
+            delivery.execute(() -> {
+                try {
+                    var message = new MimeMessage(smtp);
+                    message.setFrom(new InternetAddress(SENDER));
+                    message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
+                    message.setSubject(email.subject(), StandardCharsets.UTF_8.name());
+                    message.setText(email.text(), StandardCharsets.UTF_8.name());
+                    Transport.send(message, username, password);
+                } catch (MessagingException | RuntimeException failure) {
+                    LOG.warn("Email delivery failed: company={}, appointment={}, event={}, error={}",
+                            company, id, event, failure.getClass().getSimpleName());
+                }
+            });
+        } catch (RejectedExecutionException failure) {
+            LOG.warn("Email queue unavailable: company={}, appointment={}, event={}", company, id, event);
+        }
+    }
+
+    private static Email message(Company company, long id, Recipient recipient,
+                                             Instant start, Instant end, Template template) {
+        var zone = ZoneId.of(company.zone());
+        var localStart = start.atZone(zone);
+        var localEnd = end.atZone(zone);
+        String schedule = TIME.format(localStart) + " a " + TIME.format(localEnd);
+        if (!localStart.toLocalDate().equals(localEnd.toLocalDate())) {
+            schedule += " del " + DAY.format(localEnd);
+        }
+        Map<String, String> values = Map.of("empresa", company.name(), "cliente", recipient.name(),
+                "profesional", recipient.employee(), "cita", Long.toString(id), "dia", DAY.format(localStart),
+                "horario", schedule, "zonaHoraria", company.zone());
+        String subject = AppointmentEmailTemplates.render(template.subject(), values).replaceAll("[\r\n]", " ");
+        return new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values));
+    }
+
+    @PreDestroy
+    void close() {
+        delivery.shutdown();
+        try {
+            if (!delivery.awaitTermination(10, TimeUnit.SECONDS)) delivery.shutdownNow();
+        } catch (InterruptedException failure) {
+            delivery.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    enum Event {
+        BOOKED("Reserva agendada", "Registramos tu reserva. Está pendiente de confirmación.", true),
+        UPDATED("Reserva actualizada", "Estos son los datos actualizados de tu reserva.", true),
+        CONFIRMED("Reserva confirmada", "Tu reserva quedó confirmada. Te esperamos.", true),
+        REMINDER("Recordatorio de tu cita", "Te recordamos tu próxima cita. Te esperamos.", true),
+        CANCELLED("Reserva cancelada", "Tu reserva fue cancelada.", false),
+        COMPLETED("Gracias por elegirnos", "Gracias por habernos preferido. Fue un gusto atenderte.", false);
+
+        private final String subject;
+        private final String introduction;
+        private final boolean beforeVisit;
+
+        Event(String subject, String introduction, boolean beforeVisit) {
+            this.subject = subject;
+            this.introduction = introduction;
+            this.beforeVisit = beforeVisit;
+        }
+
+        Template defaultTemplate() {
+            String body = """
+                    Hola, {{cliente}}:
+
+                    %s
+
+                    Empresa: {{empresa}}
+                    Profesional: {{profesional}}
+                    Cita: #{{cita}}
+                    Día: {{dia}}
+                    Horario: {{horario}} ({{zonaHoraria}})
+
+                    %sQue tengas un excelente resto del día.
+
+                    Equipo de {{empresa}}
+                    """.formatted(introduction, beforeVisit ? "Recuerda llegar 10 minutos antes de tu cita.\n\n" : "");
+            return new Template(subject + " · {{empresa}}", body);
+        }
+    }
+
+    private record Email(String recipient, String subject, String text) {}
+    private record Recipient(String name, String email, String employee) {}
+}

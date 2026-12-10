@@ -1,5 +1,6 @@
 package com.evolthia.citaflow;
 
+import com.evolthia.citaflow.AppointmentEmails.Event;
 import com.evolthia.citaflow.PlatformController.Access;
 import com.evolthia.citaflow.PlatformController.Company;
 import com.evolthia.citaflow.PlatformController.Role;
@@ -46,13 +47,15 @@ class BookingService {
     private final AppointmentRepository appointments;
     private final CustomerRepository customers;
     private final EmployeeRepository employees;
+    private final AppointmentEmails emails;
 
     BookingService(TenantPersistence persistence, AppointmentRepository appointments, EmployeeRepository employees,
-                   CustomerRepository customers) {
+                   CustomerRepository customers, AppointmentEmails emails) {
         this.persistence = persistence;
         this.appointments = appointments;
         this.customers = customers;
         this.employees = employees;
+        this.emails = emails;
     }
 
     private void lockEmployee(long id) {
@@ -160,6 +163,7 @@ class BookingService {
                         utc(start), utc(end), offering.price(), AppointmentEntity.Status.PENDING,
                         codeHash)).id();
                 history(jdbc, id, access, "BOOKED", start);
+                emails.afterCommit(jdbc, company, id, customer, request.employeeId(), start, end, Event.BOOKED);
                 return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
                         start, end, offering.price(), State.PENDING), code);
             });
@@ -252,7 +256,7 @@ class BookingService {
         if (change.action() == Action.VIEW) {
             return initial.appointment();
         }
-        return persistence.write(company.database(), () -> {     
+        return persistence.write(company.database(), () -> {
             JdbcClient jdbc = persistence.jdbc();
             lockEmployee(initial.appointment().employeeId());
             var stored = find(jdbc, id);
@@ -307,6 +311,15 @@ class BookingService {
                 case NO_SHOW -> "NO_SHOW";
                 default -> throw new IllegalStateException("Unexpected appointment action");
             }, start);
+            Event event = switch (change.action()) {
+                case RESCHEDULE -> start.equals(appointment.start()) ? null : Event.UPDATED;
+                case CANCEL -> Event.CANCELLED;
+                case COMPLETE -> Event.COMPLETED;
+                default -> null;
+            };
+            if (event != null) {
+                emails.afterCommit(jdbc, company, id, appointment.customerId(), appointment.employeeId(), start, end, event);
+            }
             return new Appointment(id, appointment.customerId(), appointment.employeeId(), appointment.serviceId(),
                     start, end, appointment.price(), next, appointment.serviceName(), appointment.serviceCategory());
         });
@@ -348,6 +361,8 @@ class BookingService {
             if (next == State.CANCELLED) {
                 appointments.findById(id).orElseThrow().cancel();
                 history(jdbc, id, access, next.name(), current.start());
+                emails.afterCommit(jdbc, company, id, current.customerId(), current.employeeId(),
+                        current.start(), current.end(), Event.CANCELLED);
                 return new Appointment(id, current.customerId(), current.employeeId(), current.serviceId(),
                         current.start(), current.end(), current.price(), next, current.serviceName(), current.serviceCategory());
             }
@@ -391,6 +406,16 @@ class BookingService {
             appointments.findById(id).orElseThrow().edit(customer, nextEmployee, input.serviceId(),
                     utc(input.start()), utc(end), price, AppointmentEntity.Status.valueOf(next.name()));
             history(jdbc, id, access, next == current.state() ? "EDITED" : next.name(), input.start());
+            Event event = switch (next) {
+                case COMPLETED -> Event.COMPLETED;
+                case CONFIRMED -> next != current.state() ? Event.CONFIRMED
+                        : slotChanged || customerChanged ? Event.UPDATED : null;
+                case PENDING -> next != current.state() || slotChanged || customerChanged ? Event.UPDATED : null;
+                default -> null;
+            };
+            if (event != null) {
+                emails.afterCommit(jdbc, company, id, customer, nextEmployee, input.start(), end, event);
+            }
             return new Appointment(id, customer, nextEmployee, input.serviceId(), input.start(), end, price, next);
         });
     }

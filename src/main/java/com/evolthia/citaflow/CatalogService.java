@@ -1,7 +1,9 @@
 package com.evolthia.citaflow;
 
 import com.evolthia.citaflow.persistence.tenant.*;
+import java.time.LocalTime;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.math.BigDecimal;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -51,9 +53,38 @@ class CatalogService {
     }
 
     List<EmployeeView> employees(String database) {
-        return persistence.read(database, () -> employees.findTop200ByOrderById().stream()
-                .map(employee -> new EmployeeView(employee.id(), employee.name(), employee.specialization()))
-                .toList());
+        return persistence.read(database, () -> {
+            var staff = employees.findTop200ByOrderById();
+            if (staff.isEmpty()) return List.of();
+
+            var ids = staff.stream().map(EmployeeEntity::id).toList();
+            var assignedServices = persistence.jdbc().sql("""
+                    SELECT es.employee_id, s.id, s.name, sc.name AS category
+                    FROM employee_service es
+                    JOIN service s ON s.id = es.service_id
+                    LEFT JOIN service_category sc ON sc.id = s.category_id
+                    WHERE es.employee_id IN (:ids)
+                    ORDER BY es.employee_id, s.name, s.id
+                    """).param("ids", ids).query((rs, row) -> new EmployeeService(
+                            rs.getLong("employee_id"),
+                            new OperationsController.AssignedService(rs.getLong("id"), rs.getString("name"),
+                                    rs.getString("category"))))
+                    .list().stream().collect(Collectors.groupingBy(EmployeeService::employeeId,
+                            Collectors.mapping(EmployeeService::service, Collectors.toList())));
+            var schedules = persistence.jdbc().sql("""
+                    SELECT employee_id, weekday, starts, ends
+                    FROM employee_schedule WHERE employee_id IN (:ids)
+                    ORDER BY employee_id, weekday
+                    """).param("ids", ids).query((rs, row) -> new EmployeeSchedule(
+                            rs.getLong("employee_id"), new Workday(rs.getInt("weekday"),
+                                    rs.getObject("starts", LocalTime.class).toString(),
+                                    rs.getObject("ends", LocalTime.class).toString())))
+                    .list().stream().collect(Collectors.groupingBy(EmployeeSchedule::employeeId,
+                            Collectors.mapping(EmployeeSchedule::workday, Collectors.toList())));
+            return staff.stream().map(employee -> new EmployeeView(employee.id(), employee.name(),
+                    employee.specialization(), assignedServices.getOrDefault(employee.id(), List.of()),
+                    schedules.getOrDefault(employee.id(), List.of()))).toList();
+        });
     }
 
     void saveEmployee(String database, long account, OperationsController.Employee employee) {
@@ -64,7 +95,7 @@ class CatalogService {
     }
 
     List<CategoryView> categories(String database) {
-        return persistence.read(database, () -> categories.findTop200ByOrderById().stream()
+        return persistence.read(database, () -> categories.findAllByOrderById().stream()
                 .map(category -> new CategoryView(category.id(), category.name())).toList());
     }
 
@@ -113,12 +144,25 @@ class CatalogService {
 
     List<ServiceView> services(String database) {
         return persistence.read(database, () -> services.findTop200ByOrderById().stream()
-                .map(service -> new ServiceView(service.id(), service.categoryName(), service.name(), service.price(),
-                        service.durationMinutes())).toList());
+                .map(CatalogService::serviceView).toList());
+    }
+
+    List<ServiceView> allServices(String database) {
+        return persistence.read(database, () -> services.findAllByOrderById().stream()
+                .map(CatalogService::serviceView).toList());
+    }
+
+    private static ServiceView serviceView(ServiceEntity service) {
+        return new ServiceView(service.id(), service.categoryName(), service.name(), service.price(),
+                service.durationMinutes());
     }
 
     record CustomerView(long id, String name, String email, String phone) {}
-    record EmployeeView(long id, String name, String specialization) {}
+    record EmployeeView(long id, String name, String specialization,
+                        List<OperationsController.AssignedService> services, List<Workday> schedule) {}
+    record Workday(int weekday, String starts, String ends) {}
+    private record EmployeeService(long employeeId, OperationsController.AssignedService service) {}
+    private record EmployeeSchedule(long employeeId, Workday workday) {}
     record CategoryView(long id, String name) {}
     record ServiceView(long id, String category, String name, BigDecimal price,
                        @com.fasterxml.jackson.annotation.JsonProperty("duration_minutes") int durationMinutes) {}

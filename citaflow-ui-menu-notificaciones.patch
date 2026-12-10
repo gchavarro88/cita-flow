@@ -1,0 +1,124 @@
+diff --git a/src/ButtonIcon.jsx b/src/ButtonIcon.jsx
+index 2e0d35b..fb00935 100644
+--- a/src/ButtonIcon.jsx
++++ b/src/ButtonIcon.jsx
+@@ -1,6 +1,8 @@
+ import React from 'react'
+ 
+ const shapes = {
++  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
++  menu: 'M4 6h16M4 12h16M4 18h16',
+   calendar: 'M5 4h14v17H5zM5 9h14M8 2v4m8-4v4M9 13h2m3 0h2m-7 4h2',
+   week: 'M4 5h16v15H4zM4 9h16m-11 0v11m6-11v11',
+   month: 'M4 5h16v15H4zM4 9h16M4 14h16M9 9v11m6-11v11',
+diff --git a/src/Workspace.jsx b/src/Workspace.jsx
+index 8b442ea..7f93d4a 100644
+--- a/src/Workspace.jsx
++++ b/src/Workspace.jsx
+@@ -22,7 +22,7 @@ import { showDate } from './dates'
+ 
+ export const workspacePages = {
+   SUPER_ADMIN: ['Empresas'],
+-  COMPANY_ADMIN: ['Dashboard', 'Agenda', 'Clientes', 'Empleados', 'Servicios', 'Retención', 'Reportes', 'Suscripciones', 'Plantillas de correo'],
++  COMPANY_ADMIN: ['Dashboard', 'Agenda', 'Clientes', 'Empleados', 'Servicios', 'Retención', 'Reportes', 'Suscripciones', 'Envío de Notificaciones'],
+   EMPLOYEE: ['Dashboard', 'Agenda', 'Clientes', 'Reportes'],
+ }
+ 
+@@ -45,7 +45,7 @@ async function loadPage(page, session, signal) {
+       const [catalog, categories] = await Promise.all([api.serviceCatalog(session, signal), api.categories(session, signal)])
+       return { catalog, categories }
+     }
+-    case 'Plantillas de correo': return { templates: await api.emailTemplates(session, signal) }
++    case 'Envío de Notificaciones': return { templates: await api.emailTemplates(session, signal) }
+     case 'Suscripciones': return { subscription: await api.subscription(session, signal) }
+     case 'Reportes': {
+       const [catalog, customers, employees] = await Promise.all([
+@@ -199,10 +199,10 @@ export default function Workspace({ page, session, onLogout, onPasswordChanged,
+         <ServiceSetup session={session} categories={data.categories} catalog={data.catalog} reload={reload} onExpired={onExpired} />
+       )}
+       {data && page === 'Reportes' && <AppointmentReports session={session} data={data} onExpired={onExpired} />}
+-      {data?.templates && page === 'Plantillas de correo' && (
++      {data?.templates && page === 'Envío de Notificaciones' && (
+         <EmailTemplates templates={data.templates} session={session} onExpired={onExpired} reload={reload} />
+       )}
+-      {data && page !== 'Plantillas de correo' && page !== 'Servicios' && page !== 'Reportes' && <Page page={page} data={data} role={session.role} onNavigate={onNavigate} onCreate={admin ? openAppointment : undefined}
++      {data && page !== 'Envío de Notificaciones' && page !== 'Servicios' && page !== 'Reportes' && <Page page={page} data={data} role={session.role} onNavigate={onNavigate} onCreate={admin ? openAppointment : undefined}
+         onDetails={setDetails} onEditCustomer={setCustomerToEdit}
+         onSelect={(row) => { setCreating(false); setSelected(row) }} />}
+     </>
+diff --git a/src/main.jsx b/src/main.jsx
+index 70fead3..bf4ce9f 100644
+--- a/src/main.jsx
++++ b/src/main.jsx
+@@ -31,6 +31,8 @@ function App() {
+   const [session, setSession] = useState(null)
+   const [sessionNotice, setSessionNotice] = useState('')
+   const [page, setPage] = useState('Dashboard')
++  const [menuVisible, setMenuVisible] = useState(true)
++  const menuAction = menuVisible ? 'Ocultar menú lateral' : 'Mostrar menú lateral'
+   const lockedCompany = session && session.role !== 'SUPER_ADMIN' ? session.company : null
+   const pages = workspacePages[session?.role]
+ 
+@@ -114,14 +116,14 @@ function App() {
+   }
+ 
+   return (
+-    <div className="layout">
+-      <aside className="sidebar">
++    <div className={menuVisible ? 'layout' : 'layout sidebar-collapsed'}>
++      <aside id="app-sidebar" className="sidebar" hidden={!menuVisible}>
+         <a className="brand" href="./"><img src={logo} alt="CitaFlow" /></a>
+         {lockedCompany ? (
+           <nav className="workspace-nav" aria-label="Espacio de trabajo">
+             {pages.map((label) => (
+               <button title={`Abrir ${label}`} key={label} className={page === label ? 'active' : ''}
+-                aria-current={page === label ? 'page' : undefined} onClick={() => setPage(label)}><ButtonIcon name={({ Dashboard: 'dashboard', Agenda: 'calendar', Clientes: 'user', Empleados: 'user', Servicios: 'service', Retención: 'retention', Reportes: 'chart', Suscripciones: 'card' })[label]} />{label}</button>
++                aria-current={page === label ? 'page' : undefined} onClick={() => setPage(label)}><ButtonIcon name={({ Dashboard: 'dashboard', Agenda: 'calendar', Clientes: 'user', Empleados: 'user', Servicios: 'service', Retención: 'retention', Reportes: 'chart', Suscripciones: 'card', 'Envío de Notificaciones': 'mail' })[label]} />{label}</button>
+             ))}
+           </nav>
+         ) : <nav aria-label="Navegación principal">
+@@ -137,7 +139,13 @@ function App() {
+ 
+       <main>
+         <header className="app-header">
+-          <strong>CitaFlow</strong>
++          <div className="app-header-brand">
++            <button type="button" className="sidebar-toggle" title={menuAction} aria-label={menuAction}
++              aria-controls="app-sidebar" aria-expanded={menuVisible} onClick={() => setMenuVisible((visible) => !visible)}>
++              <ButtonIcon name="menu" />
++            </button>
++            <strong>CitaFlow</strong>
++          </div>
+           <span>{view === 'login' ? session?.company || 'Espacio de trabajo' : 'Portal de reservas'}</span>
+           <ThemeButton />
+         </header>
+diff --git a/src/styles.css b/src/styles.css
+index 9df37b6..c6f7dbf 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -31,6 +31,7 @@ h2 { margin: 0 0 1rem; font-size: 1.18rem; letter-spacing: -.025em; }
+ [hidden] { display: none !important; }
+ 
+ .layout { min-height: calc(100dvh / var(--interface-scale)); display: grid; grid-template-columns: 238px minmax(0, 1fr); }
++.layout.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+ .sidebar { display: flex; flex-direction: column; gap: 2.5rem; padding: 2rem 1.25rem; background: linear-gradient(155deg, #e8eeeb, #dbe4e7); border-right: 1px solid var(--border); }
+ .brand { display: block; width: min(100%, 180px); }
+ .brand img { display: block; width: 100%; height: auto; }
+@@ -44,6 +45,9 @@ nav button.active { box-shadow: inset 3px 0 var(--slate); }
+ .company-input button { color: #0c503d; }
+ main { min-width: 0; }
+ .app-header { display: flex; justify-content: space-between; align-items: center; min-height: 76px; gap: 1rem; padding: 0 clamp(1rem, 3vw, 2rem); background: #fff; border-bottom: 1px solid var(--border); }
++.app-header-brand { display: flex; align-items: center; gap: .6rem; }
++.sidebar-toggle { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: .55rem; }
++.sidebar-toggle .button-icon { margin: 0; }
+ .app-header span { color: var(--muted); overflow-wrap: anywhere; }
+ .content { max-width: 1500px; margin-inline: auto; padding: clamp(1rem, 3vw, 2rem); }
+ .hero { padding: clamp(1.4rem, 4vw, 3rem); background: linear-gradient(155deg, #e8eeeb, #dbe4e7); border: 1px solid var(--border); border-radius: 20px; margin-bottom: 1.5rem; }
+@@ -74,6 +78,7 @@ h1 { font-size: clamp(1.65rem, 4vw, 1.875rem); line-height: 1.05; letter-spacing
+ }
+ @media (max-width: 650px) {
+   .layout { grid-template-columns: 1fr; }
++  .app-header { flex-wrap: wrap; gap: .5rem; padding-block: .5rem; }
+   .sidebar { padding: 1.1rem 1.25rem; gap: 1rem; }
+   nav { grid-template-columns: 1fr 1fr; }
+   nav button { text-align: center; }
