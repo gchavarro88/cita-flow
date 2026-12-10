@@ -1,0 +1,20 @@
+schemaVersion: '2.2'
+description: Install a CitaFlow backend release on the staging instance.
+parameters:
+  CommitSha:
+    type: String
+    description: Git commit SHA of the uploaded backend release.
+    allowedPattern: '^[0-9a-f]{40}$'
+    interpolationType: ENV_VAR
+mainSteps:
+  - action: aws:runShellScript
+    name: deployBackend
+    inputs:
+      runCommand:
+        - |
+          set -eu
+          : "${SSM_CommitSha:?The SSM Agent must support ENV_VAR interpolation}"
+          exec /bin/bash /opt/citaflow/deploy-backend.sh \
+            "s3://evolthia-citaflow-staging-releases-4821/backend/$SSM_CommitSha/release.jar" \
+            /opt/citaflow/citaflow.jar \
+            http://127.0.0.1:8080/api/v1/public/master-barber/services

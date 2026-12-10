@@ -1,0 +1,53 @@
+name: Deploy backend to staging
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: staging-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+      - run: mvn --batch-mode clean verify
+      - run: cp target/citaflow-0.1.0-SNAPSHOT.jar "$RUNNER_TEMP/release.jar"
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Upload release and deploy with Systems Manager
+        env:
+          BUCKET: ${{ vars.RELEASE_BUCKET }}
+          INSTANCE: ${{ vars.INSTANCE_ID }}
+          DOCUMENT: ${{ vars.SSM_DEPLOY_DOCUMENT }}
+        shell: bash
+        run: |
+          : "${BUCKET:?Configura RELEASE_BUCKET}" "${INSTANCE:?Configura INSTANCE_ID}"
+          : "${DOCUMENT:?Configura SSM_DEPLOY_DOCUMENT}"
+          release="s3://$BUCKET/backend/$GITHUB_SHA/release.jar"
+          aws s3 cp "$RUNNER_TEMP/release.jar" "$release"
+          command=$(jq -n --arg sha "$GITHUB_SHA" '{CommitSha: [$sha]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name "$DOCUMENT" \
+            --parameters "$command" --query 'Command.CommandId' --output text)
+          if aws ssm wait command-executed --command-id "$id" --instance-id "$INSTANCE"; then
+            aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" \
+              --query 'StandardOutputContent' --output text
+          else
+            aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE"
+            exit 1
+          fi
