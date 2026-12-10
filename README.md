@@ -59,7 +59,7 @@ docker compose exec mysql bash /docker-entrypoint-initdb.d/02-provisioning.sh
 
 Reinicia CitaFlow con el perfil `local` y las variables de `.env` cargadas. La cuenta de aprovisionamiento solo puede ejecutar el procedimiento MySQL que crea bases con el prefijo de tenants y concede permisos específicos para la aplicación y Flyway. El tenant `demo` y las conexiones declaradas en `citaflow.tenants` siguen usando sus bases y credenciales preconfiguradas.
 
-Envía esta solicitud con el access token del Super Admin. Proporciona el correo, el nombre y una contraseña de al menos 12 caracteres para el administrador inicial. En el modo OIDC anterior, se usa `adminSubject` en lugar de `admin`.
+Envía esta solicitud con el access token del Super Admin. Proporciona el correo, el nombre y una contraseña de al menos 8 caracteres para el administrador inicial. En el modo OIDC anterior, se usa `adminSubject` en lugar de `admin`.
 
 ```http
 POST /api/v1/platform/companies
