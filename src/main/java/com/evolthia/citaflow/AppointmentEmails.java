@@ -50,11 +50,11 @@ class AppointmentEmails {
 
     AppointmentEmails(@Value("${SPRING_MAIL_HOST:}") String host,
                       @Value("${SPRING_MAIL_PORT:587}") int port,
-                      @Value("${SPRING_MAIL_USERNAME:}") String username,
+                      @Value("${SPRING_MAIL_USERNAME:info@evolthia.com}") String username,
                       @Value("${SPRING_MAIL_PASSWORD:}") String password) {
         this.username = username;
         this.password = password;
-        if (host.isBlank()) {
+        if (host.isBlank() && password.isBlank()) {
             smtp = null;
             return;
         }
@@ -62,7 +62,7 @@ class AppointmentEmails {
             throw new IllegalArgumentException("SMTP credentials are required when SPRING_MAIL_HOST is set");
         }
         Properties properties = new Properties();
-        properties.setProperty("mail.smtp.host", host);
+        properties.setProperty("mail.smtp.host", host.isBlank() ? "smtp.office365.com" : host);
         properties.setProperty("mail.smtp.port", Integer.toString(port));
         properties.setProperty("mail.smtp.auth", "true");
         properties.setProperty("mail.smtp.starttls.enable", "true");
@@ -91,24 +91,52 @@ class AppointmentEmails {
                     TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            send(message, company.slug(), id, event);
+                            enqueue(message, company.slug(), event.name());
                         }
                     });
                 });
     }
 
-    private void send(Email email, String company, long id, Event event) {
+    void accountCreated(Company company, String address, String name, PlatformController.Role role) {
+        if (smtp == null) return;
+        String access = role == PlatformController.Role.COMPANY_ADMIN ? "administrador de empresa" : "empleado";
+        var email = new Email(address, "Tu cuenta de CitaFlow · " + company.name(), """
+                Hola, %s:
+
+                Ya tienes acceso a CitaFlow como %s de %s.
+
+                Entra a https://citaflow.evolthia.com/ y selecciona Acceso al equipo.
+                Usa el código de empresa %s y tu correo %s para iniciar sesión.
+
+                Que tengas un excelente resto del día.
+
+                Equipo de %s
+                """.formatted(name, access, company.name(), company.slug(), address, company.name()), null);
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    enqueue(email, company.slug(), "ACCOUNT_CREATED");
+                }
+            });
+        } else {
+            enqueue(email, company.slug(), "ACCOUNT_CREATED");
+        }
+    }
+
+    private void enqueue(Email email, String company, String event) {
         try {
             delivery.execute(() -> {
                 try {
                     deliver(email);
                 } catch (MessagingException | RuntimeException failure) {
-                    LOG.warn("Email delivery failed: company={}, appointment={}, event={}, error={}",
-                            company, id, event, failure.getClass().getSimpleName());
+                    LOG.warn("Email delivery failed: company={}, event={}, error={}",
+                            company, event, failure.getClass().getSimpleName());
                 }
             });
         } catch (RejectedExecutionException failure) {
-            LOG.warn("Email queue unavailable: company={}, appointment={}, event={}", company, id, event);
+            LOG.warn("Email queue unavailable: company={}, event={}", company, event);
         }
     }
 
@@ -131,7 +159,7 @@ class AppointmentEmails {
         var message = new MimeMessage(smtp);
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
-        message.setSubject(email.subject(), StandardCharsets.UTF_8.name());
+        message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
         if (email.image() == null) {
             message.setText(email.text(), StandardCharsets.UTF_8.name());
         } else {

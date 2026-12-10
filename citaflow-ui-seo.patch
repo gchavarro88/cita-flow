@@ -1,0 +1,26 @@
+diff --git a/index.html b/index.html
+index b6f1cec..f5f5538 100644
+--- a/index.html
++++ b/index.html
+@@ -5,7 +5,8 @@
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <meta name="theme-color" content="#f0f1ef" />
+     <link rel="icon" type="image/png" href="/citaflow-favicon.png" />
+-    <title>CitaFlow · Reservas</title>
++    <title>CitaFlow | Agenda y reservas en línea para barberías y salones</title>
++    <meta name="description" content="CitaFlow es el software de Evolthia para barberías, salones de belleza y spas. Recibe reservas en línea y gestiona citas, clientes y horarios del equipo." />
+     <script>
+       try {
+         document.documentElement.dataset.theme = localStorage.getItem('citaflow-theme') === 'dark' ? 'dark' : 'light'
+diff --git a/public/sitemap.xml b/public/sitemap.xml
+new file mode 100644
+index 0000000..1bac224
+--- /dev/null
++++ b/public/sitemap.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
++  <url>
++    <loc>https://citaflow.evolthia.com/</loc>
++  </url>
++</urlset>

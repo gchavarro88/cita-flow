@@ -26,6 +26,20 @@ El modo predeterminado usa cuentas de CitaFlow. Configura `CITAFLOW_AUTH_SIGNING
 
 En alpha, configura las variables `CITAFLOW_MASTER_*` y los secretos de autenticación. El modo anterior sigue disponible con `CITAFLOW_AUTH_MODE=oidc`, `CITAFLOW_OIDC_ISSUER`, `CITAFLOW_OIDC_AUDIENCE` y `CITAFLOW_SUPER_ADMIN_SUBJECT`.
 
+### Correo de notificaciones en staging
+
+El despliegue por GitHub Actions actualiza el JAR mediante Systems Manager. Configura una sola vez
+la variable `SPRING_MAIL_PASSWORD` en el archivo de entorno que carga el servicio `citaflow-api`
+en EC2. Desde una sesión en la instancia, usa `sudo systemctl show citaflow-api -p EnvironmentFiles`
+para identificar ese archivo. Si conservas ajustes SMTP de un proveedor anterior, actualiza también
+`SPRING_MAIL_HOST=smtp.office365.com`, `SPRING_MAIL_PORT=587` y
+`SPRING_MAIL_USERNAME=info@evolthia.com`.
+
+Con la contraseña presente, esos son los valores predeterminados del backend y la conexión
+usa STARTTLS. Guarda la contraseña como secreto del entorno del servicio, fuera de Git y del artefacto.
+El buzón debe admitir SMTP autenticado con contraseña según las políticas de Microsoft 365.
+Después de desplegar, usa **Envío de Notificaciones → Probar plantilla** para comprobar la entrega.
+
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.

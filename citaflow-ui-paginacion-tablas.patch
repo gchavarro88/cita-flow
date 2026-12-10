@@ -1,0 +1,192 @@
+diff --git a/src/AdminTable.jsx b/src/AdminTable.jsx
+index cc455fd..8dd477c 100644
+--- a/src/AdminTable.jsx
++++ b/src/AdminTable.jsx
+@@ -1,14 +1,18 @@
+ import React from 'react'
++import PaginatedRows from './PaginatedRows'
+ 
+-export default function Table({ headers, rows, cells, rowKey = (row) => row.id }) {
+-  return <section className="panel">
+-    {rows.length === 0 ? <p>No hay registros.</p> : <div className="table-wrap">
++export default function Table({ headers, rows, cells, rowKey = (row) => row.id, paginationLabel }) {
++  const renderRows = (visibleRows) => <div className="table-wrap">
+       <table>
+         <thead><tr>{headers.map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+-        <tbody>{rows.map((row) => <tr key={rowKey(row)}>
++        <tbody>{visibleRows.map((row) => <tr key={rowKey(row)}>
+           {cells(row).map((value, index) => <td key={headers[index]}>{value}</td>)}
+         </tr>)}</tbody>
+       </table>
+-    </div>}
++    </div>
++  return <section className="panel">
++    {rows.length === 0 ? <p>No hay registros.</p> : paginationLabel
++      ? <PaginatedRows rows={rows} label={paginationLabel}>{renderRows}</PaginatedRows>
++      : renderRows(rows)}
+   </section>
+ }
+diff --git a/src/ButtonIcon.jsx b/src/ButtonIcon.jsx
+index fb00935..64db1a9 100644
+--- a/src/ButtonIcon.jsx
++++ b/src/ButtonIcon.jsx
+@@ -13,6 +13,8 @@ const shapes = {
+   logout: 'M10 4H4v16h6m0-8h10m-4-4 4 4-4 4',
+   add: 'M12 5v14M5 12h14',
+   close: 'm6 6 12 12M18 6 6 18',
++  first: 'M5 5v14m12-14-7 7 7 7',
++  last: 'M19 5v14M7 5l7 7-7 7',
+   back: 'm14 5-7 7 7 7',
+   next: 'm10 5 7 7-7 7',
+   arrow: 'M4 12h16m-6-6 6 6-6 6',
+diff --git a/src/PaginatedRows.jsx b/src/PaginatedRows.jsx
+new file mode 100644
+index 0000000..d45de5e
+--- /dev/null
++++ b/src/PaginatedRows.jsx
+@@ -0,0 +1,46 @@
++import React, { useState } from 'react'
++import ButtonIcon from './ButtonIcon'
++
++const pageSizes = [10, 20, 50]
++
++export default function PaginatedRows({ rows, label, children }) {
++  const [size, setSize] = useState(pageSizes[0])
++  const [selectedPage, setPage] = useState(1)
++  const lastPage = Math.max(1, Math.ceil(rows.length / size))
++  const page = Math.min(selectedPage, lastPage)
++  if (page !== selectedPage) setPage(page)
++  const offset = (page - 1) * size
++
++  const actions = [
++    { label: 'Ir a la primera página', icon: 'first', target: 1, disabled: page === 1 },
++    { label: 'Ir a la página anterior', icon: 'back', target: page - 1, disabled: page === 1 },
++    { label: 'Ir a la página siguiente', icon: 'next', target: page + 1, disabled: page === lastPage },
++    { label: 'Ir a la última página', icon: 'last', target: lastPage, disabled: page === lastPage },
++  ]
++
++  function renderButton(action) {
++    return <button key={action.icon} type="button" title={action.label} aria-label={action.label}
++      disabled={action.disabled} onClick={() => setPage(action.target)}>
++      <ButtonIcon name={action.icon} />
++    </button>
++  }
++
++  return <>
++    {children(rows.slice(offset, offset + size))}
++    {rows.length > 0 && <div className="table-pagination" role="group" aria-label={`Paginación de ${label}`}>
++      <label>Registros por página
++        <select value={size} onChange={(event) => {
++          setSize(Number(event.target.value))
++          setPage(1)
++        }}>
++          {pageSizes.map((option) => <option key={option} value={option}>{option}</option>)}
++        </select>
++      </label>
++      <div className="table-pagination-buttons">
++        {actions.slice(0, 2).map(renderButton)}
++        <span role="status">Página {page} de {lastPage}</span>
++        {actions.slice(2).map(renderButton)}
++      </div>
++    </div>}
++  </>
++}
+diff --git a/src/ServiceSetup.jsx b/src/ServiceSetup.jsx
+index 777d99f..5057f31 100644
+--- a/src/ServiceSetup.jsx
++++ b/src/ServiceSetup.jsx
+@@ -5,6 +5,7 @@ import React, { Fragment, useState } from 'react'
+ import AdminDialog from './AdminDialog'
+ import { api } from './api'
+ import ButtonIcon from './ButtonIcon'
++import PaginatedRows from './PaginatedRows'
+ import OperationForm, { Options } from './OperationForm'
+ 
+ export default function ServiceSetup({ session, categories, catalog, onExpired, reload }) {
+@@ -71,9 +72,10 @@ export default function ServiceSetup({ session, categories, catalog, onExpired,
+       <button type="button" className="primary" title="Agregar Categoría" onClick={() => setModal({ category: true })}>
+         <ButtonIcon name="add" />Categoría
+       </button>
+-      {groups.length ? <div className="table-wrap"><table>
++      {groups.length ? <PaginatedRows rows={groups} label="categorías">{(visibleGroups) =>
++        <div className="table-wrap"><table>
+         <thead><tr><th scope="col">Categoría</th><th scope="col">Servicios asignados</th><th scope="col">Acciones</th></tr></thead>
+-        <tbody>{groups.map((category) => {
++        <tbody>{visibleGroups.map((category) => {
+           const open = expanded.has(category.id)
+           const region = `category-services-${category.id}`
+           const action = open ? 'Contraer' : 'Expandir'
+@@ -97,9 +99,10 @@ export default function ServiceSetup({ session, categories, catalog, onExpired,
+             </tr>
+             <tr id={region} hidden={!open}>
+               <td colSpan={3} className="category-service-list">
+-                {open && (category.services.length ? <table aria-label={`Servicios de ${category.name}`}>
++                {open && (category.services.length ? <PaginatedRows rows={category.services} label={`servicios de ${category.name}`}>{(services) =>
++                  <div className="table-wrap"><table aria-label={`Servicios de ${category.name}`}>
+                   <thead><tr><th scope="col">Servicio</th><th scope="col">Duración</th><th scope="col">Precio</th><th scope="col">Acciones</th></tr></thead>
+-                  <tbody>{category.services.map((service) => <tr key={service.id}>
++                  <tbody>{services.map((service) => <tr key={service.id}>
+                     <td>{service.name} <small>· {serviceCategory(service)}</small></td>
+                     <td>{service.duration_minutes} min</td><td>{money.format(service.price)}</td>
+                     <td><div className="record-actions">
+@@ -110,12 +113,14 @@ export default function ServiceSetup({ session, categories, catalog, onExpired,
+                         onClick={() => setModal({ item: service, remove: true })}><ButtonIcon name="trash" /></button>
+                     </div></td>
+                   </tr>)}</tbody>
+-                </table> : <p>Sin servicios asignados.</p>)}
++                </table></div>
++                }</PaginatedRows> : <p>Sin servicios asignados.</p>)}
+               </td>
+             </tr>
+           </Fragment>
+         })}</tbody>
+-      </table></div> : <p>Todavía no hay categorías ni servicios.</p>}
++      </table></div>
++      }</PaginatedRows> : <p>Todavía no hay categorías ni servicios.</p>}
+     </section>
+     {details && <RecordDetails title="Detalle del servicio" onClose={() => setDetails(null)} fields={[
+       ['Número de servicio', details.id], ['Nombre', details.name], ['Categoría', serviceCategory(details)],
+diff --git a/src/Workspace.jsx b/src/Workspace.jsx
+index 7f93d4a..701e5b4 100644
+--- a/src/Workspace.jsx
++++ b/src/Workspace.jsx
+@@ -220,7 +220,7 @@ function Page({ page, data, role, onSelect, onNavigate, onCreate, onDetails, onE
+         list={<AgendaTable data={data} onSelect={onSelect} role={role} />} />
+     case 'Clientes': {
+       const canEdit = role === 'COMPANY_ADMIN'
+-      return <Table headers={['Cliente', ...(canEdit ? ['Correo', 'Teléfono'] : []), 'Acciones']} rows={rows}
++      return <Table paginationLabel="clientes" headers={['Cliente', ...(canEdit ? ['Correo', 'Teléfono'] : []), 'Acciones']} rows={rows}
+         cells={(client) => [
+           client.name, ...(canEdit ? [client.email || '—', client.phone || '—'] : []),
+           <div className="record-actions">
+@@ -231,7 +231,7 @@ function Page({ page, data, role, onSelect, onNavigate, onCreate, onDetails, onE
+         ]} />
+     }
+     case 'Empleados':
+-      return <Table headers={['Empleado', 'Especialidad', 'Servicios asignados', 'Horario laboral', 'Acciones']} rows={rows} cells={(employee) => [
++      return <Table paginationLabel="empleados" headers={['Empleado', 'Especialidad', 'Servicios asignados', 'Horario laboral', 'Acciones']} rows={rows} cells={(employee) => [
+         employee.name, employee.specialization || '—',
+         employee.services === undefined ? 'Resumen no disponible' : employee.services.length
+           ? <ul className="employee-summary-list">{employee.services.map((service) =>
+diff --git a/src/styles.css b/src/styles.css
+index c6f7dbf..28958ac 100644
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -467,3 +467,17 @@ input.locked-service-category:disabled {
+ 
+ .email-templates textarea { resize: vertical; }
+ .email-templates .template-variables { display: flex; flex-wrap: wrap; gap: .5rem; }
++
++.table-pagination, .table-pagination-buttons, .table-pagination label {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: .5rem;
++}
++.table-pagination {
++  justify-content: flex-end;
++  padding-top: .75rem;
++  white-space: normal;
++}
++.table-pagination select { width: auto; }
++.table-pagination-buttons span { padding-inline: .25rem; }
