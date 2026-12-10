@@ -43,18 +43,20 @@ class AppointmentEmails {
             "EEEE d 'de' MMMM 'de' uuuu", Locale.forLanguageTag("es-CO"));
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
     private final Session smtp;
+    private final GraphMail graph;
     private final String username;
     private final String password;
     private final ThreadPoolExecutor delivery = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(128), task -> new Thread(task, "appointment-email"));
 
-    AppointmentEmails(@Value("${SPRING_MAIL_HOST:}") String host,
+    AppointmentEmails(GraphMail graph, @Value("${SPRING_MAIL_HOST:}") String host,
                       @Value("${SPRING_MAIL_PORT:587}") int port,
                       @Value("${SPRING_MAIL_USERNAME:info@evolthia.com}") String username,
                       @Value("${SPRING_MAIL_PASSWORD:}") String password) {
+        this.graph = graph;
         this.username = username;
         this.password = password;
-        if (host.isBlank() && password.isBlank()) {
+        if (graph.enabled() || (host.isBlank() && password.isBlank())) {
             smtp = null;
             return;
         }
@@ -76,7 +78,7 @@ class AppointmentEmails {
 
     void afterCommit(JdbcClient jdbc, Company company, long id, long customer, long employee,
                      Instant start, Instant end, Event event) {
-        if (smtp == null) return;
+        if (smtp == null && !graph.enabled()) return;
 
         jdbc.sql("""
                 SELECT c.name AS customer, c.email, e.name AS employee
@@ -98,7 +100,7 @@ class AppointmentEmails {
     }
 
     void accountCreated(Company company, String address, String name, PlatformController.Role role) {
-        if (smtp == null) return;
+        if (smtp == null && !graph.enabled()) return;
         String access = role == PlatformController.Role.COMPANY_ADMIN ? "administrador de empresa" : "empleado";
         var email = new Email(address, "Tu cuenta de CitaFlow · " + company.name(), """
                 Hola, %s:
@@ -132,7 +134,7 @@ class AppointmentEmails {
                     deliver(email);
                 } catch (MessagingException | RuntimeException failure) {
                     LOG.warn("Email delivery failed: company={}, event={}, error={}",
-                            company, event, failure.getClass().getSimpleName());
+                            company, event, deliveryError(failure));
                 }
             });
         } catch (RejectedExecutionException failure) {
@@ -140,9 +142,16 @@ class AppointmentEmails {
         }
     }
 
+    private static String deliveryError(Exception failure) {
+        if (failure instanceof GraphMail.GraphMailException) {
+            return failure.getMessage();
+        }
+        return failure.getClass().getSimpleName();
+    }
+
     void sendTest(Company company, String address, Template template) {
-        if (smtp == null) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "SMTP is not configured");
+        if (smtp == null && !graph.enabled()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is not configured");
         }
         Instant start = Instant.now().plusSeconds(86400);
         Email sample = message(company, 123, new Recipient("Cliente de ejemplo", address, "Profesional de ejemplo"),
@@ -150,13 +159,13 @@ class AppointmentEmails {
         try {
             deliver(new Email(address, "[Prueba] " + sample.subject(), sample.text(), sample.image()));
         } catch (MessagingException | RuntimeException failure) {
-            LOG.warn("Test email delivery failed: company={}, error={}", company.slug(), failure.getClass().getSimpleName());
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "SMTP did not accept the test message");
+            LOG.warn("Test email delivery failed: company={}, error={}", company.slug(), deliveryError(failure));
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The email provider did not accept the test message");
         }
     }
 
     private void deliver(Email email) throws MessagingException {
-        var message = new MimeMessage(smtp);
+        var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
@@ -183,7 +192,11 @@ class AppointmentEmails {
             alternatives.addBodyPart(illustrated);
             message.setContent(alternatives);
         }
-        Transport.send(message, username, password);
+        if (graph.enabled()) {
+            graph.send(SENDER, message);
+        } else {
+            Transport.send(message, username, password);
+        }
     }
 
     private static Email message(Company company, long id, Recipient recipient,

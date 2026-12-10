@@ -28,17 +28,23 @@ En alpha, configura las variables `CITAFLOW_MASTER_*` y los secretos de autentic
 
 ### Correo de notificaciones en staging
 
-El despliegue por GitHub Actions actualiza el JAR mediante Systems Manager. Configura una sola vez
-la variable `SPRING_MAIL_PASSWORD` en el archivo de entorno que carga el servicio `citaflow-api`
-en EC2. Desde una sesión en la instancia, usa `sudo systemctl show citaflow-api -p EnvironmentFiles`
-para identificar ese archivo. Si conservas ajustes SMTP de un proveedor anterior, actualiza también
-`SPRING_MAIL_HOST=smtp.office365.com`, `SPRING_MAIL_PORT=587` y
-`SPRING_MAIL_USERNAME=info@evolthia.com`.
+En staging, el servicio `citaflow-api` carga su configuración desde un archivo de entorno.
+En EC2, consulta la ruta con `sudo systemctl show citaflow-api -p EnvironmentFiles`.
+Para enviar desde `info@evolthia.com` por Microsoft Graph, configura:
 
-Con la contraseña presente, esos son los valores predeterminados del backend y la conexión
-usa STARTTLS. Guarda la contraseña como secreto del entorno del servicio, fuera de Git y del artefacto.
-El buzón debe admitir SMTP autenticado con contraseña según las políticas de Microsoft 365.
-Después de desplegar, usa **Envío de Notificaciones → Probar plantilla** para comprobar la entrega.
+```dotenv
+CITAFLOW_GRAPH_MAIL_ENABLED=true
+CITAFLOW_GRAPH_TENANT_ID=
+CITAFLOW_GRAPH_CLIENT_ID=
+CITAFLOW_GRAPH_CLIENT_SECRET=
+```
+
+Asigna a la aplicación el rol `Application Mail.Send` de Exchange limitado al buzón de
+notificaciones. Guarda el secreto fuera de Git y del artefacto. GitHub Actions actualiza el JAR
+mediante Systems Manager. Tras desplegar, comprueba la entrega en **Envío de Notificaciones → Probar plantilla**.
+
+Para entornos que usan SMTP con STARTTLS, conserva `CITAFLOW_GRAPH_MAIL_ENABLED=false` y
+configura `SPRING_MAIL_PASSWORD` y las variables del proveedor indicadas en `.env.example`.
 
 ## Probar con Swagger UI
 
