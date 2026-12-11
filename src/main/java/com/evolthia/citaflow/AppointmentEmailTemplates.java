@@ -86,6 +86,13 @@ final class AppointmentEmailTemplates {
         });
     }
 
+    static List<PreviewImage> previewImages(JdbcClient jdbc, Event event) {
+        return resolve(jdbc, event).images().stream().map(image -> new PreviewImage(image.id(), image.name(),
+                "data:" + image.type() + ";base64," + Base64.getEncoder().encodeToString(image.data()))).toList();
+    }
+
+    record PreviewImage(Long id, String name, String url) {}
+
     static void save(JdbcClient jdbc, Event event, Input input) {
         // The caller holds a tenant transaction. Upserting the parent serializes writes to the same template.
         jdbc.sql("""
@@ -135,7 +142,7 @@ final class AppointmentEmailTemplates {
         return new Template(input.subject(), input.body(), List.copyOf(images));
     }
 
-    private static Image decodeImage(String encoded, String name) {
+    static Image decodeImage(String encoded, String name) {
         try {
             if (encoded.length() <= 699052) {
                 byte[] data = Base64.getDecoder().decode(encoded);

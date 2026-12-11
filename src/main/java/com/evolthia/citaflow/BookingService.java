@@ -202,6 +202,24 @@ class BookingService {
                 .list().stream().map(Stored::appointment).toList();
     }
 
+    List<Appointment> list(JdbcClient jdbc, Company company, Access access, LocalDate from, LocalDate to) {
+        if (from == null || to == null || from.isAfter(to) || from.getYear() < 1001 || to.getYear() > 9998
+                || ChronoUnit.DAYS.between(from, to) > 365) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid appointment date range");
+        }
+        var zone = ZoneId.of(company.zone());
+        return jdbc.sql(SELECT + """
+                WHERE a.starts >= :start AND a.starts < :end
+                AND (:admin OR (:employee AND a.employee_id IN (SELECT id FROM employee WHERE account_id = :account))
+                 OR (:customer AND a.customer_id IN (SELECT id FROM customer WHERE account_id = :account)))
+                ORDER BY a.starts, a.id
+                """).param("start", utc(from.atStartOfDay(zone).toInstant()))
+                .param("end", utc(to.plusDays(1).atStartOfDay(zone).toInstant()))
+                .param("admin", access.admin()).param("employee", access.roles().contains(Role.EMPLOYEE))
+                .param("customer", access.roles().contains(Role.CUSTOMER)).param("account", access.account())
+                .query(BookingService::read).list().stream().map(Stored::appointment).toList();
+    }
+
     AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size) {
         if (!access.admin() && !access.roles().contains(Role.EMPLOYEE)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);

@@ -36,9 +36,27 @@ class OperationsController {
         this.emails = emails;
     }
 
+    @GetMapping("/profile")
+    CompanyProfile.View companyProfile(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        return CompanyProfile.get(registry.database(adminCompany(slug, jwt).database()).jdbc());
+    }
+
+    @PutMapping("/profile")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveCompanyProfile(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+                            @Valid @RequestBody CompanyProfile.Input input) {
+        CompanyProfile.save(registry.database(adminCompany(slug, jwt).database()).jdbc(), input);
+    }
+
     @GetMapping("/appointment-email-templates")
     List<AppointmentEmailTemplates.View> emailTemplates(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return AppointmentEmailTemplates.list(registry.database(adminCompany(slug, jwt).database()).jdbc());
+    }
+
+    @GetMapping("/appointment-email-templates/{event}/images")
+    List<AppointmentEmailTemplates.PreviewImage> emailTemplateImages(@PathVariable String slug,
+            @PathVariable AppointmentEmails.Event event, @AuthenticationPrincipal Jwt jwt) {
+        return AppointmentEmailTemplates.previewImages(registry.database(adminCompany(slug, jwt).database()).jdbc(), event);
     }
 
     @PutMapping("/appointment-email-templates/{event}")
@@ -141,7 +159,7 @@ class OperationsController {
     BookingController.PublicCatalog serviceCatalog(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         var company = adminCompany(slug, jwt);
         return new BookingController.PublicCatalog(company.name(), company.currency(), company.zone(),
-                catalog.allServices(company.database()));
+                catalog.allServices(company.database()), CompanyProfile.get(registry.database(company.database()).jdbc()));
     }
 
     @PutMapping("/services/{id}")
