@@ -8,9 +8,9 @@ import jakarta.mail.Message;
 import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMultipart;
 import jakarta.mail.util.ByteArrayDataSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.web.util.HtmlUtils;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.Transport;
@@ -193,34 +193,67 @@ class AppointmentEmails {
         }
     }
 
+    void sendSetupReminder(Company company, String address, String name) {
+        if (smtp == null && !graph.enabled()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is not configured");
+        }
+        String text = """
+                Hola, %s:
+
+                Tu cuenta de CitaFlow para %s ya está lista. Con tus servicios y horarios en un solo lugar, tus clientes podrán reservar con facilidad y tú tendrás más tiempo para atenderlos.
+
+                Para empezar, agrega los servicios que ofreces, crea tu equipo, asigna los servicios a cada profesional y define sus horarios. Después, revisa tus plantillas de notificaciones y comparte el enlace de reservas con tus clientes.
+
+                Si necesitas ayuda para dar el primer paso, responde a este correo. Con gusto te acompañamos.
+
+                Equipo de CitaFlow
+                """.formatted(name, company.name());
+        String setupUrl = "https://citaflow.evolthia.com/?company=" + company.slug();
+        var email = new Email(address, "Pon en marcha tu agenda en CitaFlow · " + company.name(), text, null, setupUrl);
+        try {
+            deliver(email);
+        } catch (MessagingException | RuntimeException failure) {
+            LOG.warn("Setup reminder delivery failed: company={}, error={}", company.slug(), deliveryError(failure));
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The email provider did not accept the setup reminder");
+        }
+    }
+
     private void deliver(Email email) throws MessagingException {
         var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
-        if (email.image() == null) {
-            message.setText(email.text(), StandardCharsets.UTF_8.name());
-        } else {
-            var related = new MimeMultipart("related");
-            var html = new MimeBodyPart();
-            html.setContent("<html><body>" + HtmlUtils.htmlEscape(email.text()).replace("\n", "<br>")
-                    + "<p><img src=\"cid:template-image\" alt=\"Imagen de la notificación\""
-                    + " style=\"max-width:100%;height:auto\"></p></body></html>", "text/html; charset=UTF-8");
-            related.addBodyPart(html);
+        var related = new MimeMultipart("related");
+        var html = new MimeBodyPart();
+        html.setContent(EmailLayout.render(email.subject(), email.text(), email.image() != null, email.setupUrl()),
+                "text/html; charset=UTF-8");
+        related.addBodyPart(html);
+        var logo = new MimeBodyPart();
+        var logoResource = new ClassPathResource("mail/citaflow-logo.png");
+        try (var stream = logoResource.getInputStream()) {
+            logo.setDataHandler(new DataHandler(new ByteArrayDataSource(stream, "image/png")));
+        } catch (java.io.IOException failure) {
+            throw new MessagingException("Could not load CitaFlow logo", failure);
+        }
+        logo.setContentID("<citaflow-logo>");
+        logo.setDisposition(jakarta.mail.Part.INLINE);
+        related.addBodyPart(logo);
+        if (email.image() != null) {
             var image = new MimeBodyPart();
             image.setDataHandler(new DataHandler(new ByteArrayDataSource(email.image().data(), email.image().type())));
             image.setContentID("<template-image>");
             image.setDisposition(jakarta.mail.Part.INLINE);
             related.addBodyPart(image);
-            var plain = new MimeBodyPart();
-            plain.setText(email.text(), StandardCharsets.UTF_8.name());
-            var illustrated = new MimeBodyPart();
-            illustrated.setContent(related);
-            var alternatives = new MimeMultipart("alternative");
-            alternatives.addBodyPart(plain);
-            alternatives.addBodyPart(illustrated);
-            message.setContent(alternatives);
         }
+        var plain = new MimeBodyPart();
+        plain.setText(email.setupUrl() == null ? email.text() : email.text() + "\nAbre CitaFlow: " + email.setupUrl(),
+                StandardCharsets.UTF_8.name());
+        var illustrated = new MimeBodyPart();
+        illustrated.setContent(related);
+        var alternatives = new MimeMultipart("alternative");
+        alternatives.addBodyPart(plain);
+        alternatives.addBodyPart(illustrated);
+        message.setContent(alternatives);
         if (graph.enabled()) {
             graph.send(SENDER, message);
         } else {
@@ -293,6 +326,11 @@ class AppointmentEmails {
         }
     }
 
-    private record Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image) {}
+    private record Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image,
+                         String setupUrl) {
+        Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image) {
+            this(recipient, subject, text, image, null);
+        }
+    }
     private record Recipient(String name, String email, String employee) {}
 }
