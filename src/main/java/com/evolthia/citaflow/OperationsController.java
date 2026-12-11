@@ -45,7 +45,8 @@ class OperationsController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void saveEmailTemplate(@PathVariable String slug, @PathVariable AppointmentEmails.Event event,
                            @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AppointmentEmailTemplates.Input input) {
-        AppointmentEmailTemplates.save(registry.database(adminCompany(slug, jwt).database()).jdbc(), event, input);
+        var database = registry.database(adminCompany(slug, jwt).database());
+        database.transaction().executeWithoutResult(status -> AppointmentEmailTemplates.save(database.jdbc(), event, input));
     }
 
     @PostMapping("/appointment-email-templates/{event}/test")
@@ -58,7 +59,7 @@ class OperationsController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                         "The administrator account has no email address"));
         var saved = AppointmentEmailTemplates.resolve(registry.database(company.database()).jdbc(), event);
-        emails.sendTest(company, address, AppointmentEmailTemplates.draft(input, saved.image()));
+        emails.sendTest(company, address, AppointmentEmailTemplates.draft(event, input, saved.images()), event);
     }
 
     @DeleteMapping("/appointment-email-templates/{event}")
