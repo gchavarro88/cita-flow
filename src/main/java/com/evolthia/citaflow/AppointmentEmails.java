@@ -149,13 +149,25 @@ class AppointmentEmails {
             return failure.getMessage();
         }
         if (failure instanceof SMTPSendFailedException smtpFailure) {
-            return "SMTP send rejected (code " + smtpFailure.getReturnCode() + ")";
+            return smtpError("SMTP send rejected", smtpFailure.getReturnCode(), smtpFailure.getMessage());
         }
         if (failure instanceof MessagingException mail
                 && mail.getNextException() instanceof SMTPAddressFailedException smtpFailure) {
-            return "SMTP recipient rejected (code " + smtpFailure.getReturnCode() + ")";
+            return smtpError("SMTP recipient rejected", smtpFailure.getReturnCode(), smtpFailure.getMessage());
         }
         return failure.getClass().getSimpleName();
+    }
+
+    private static String smtpError(String summary, int code, String reply) {
+        String status = summary + " (code " + code + ")";
+        if (reply == null || reply.isBlank()) {
+            return status;
+        }
+        String safeReply = reply.replaceAll("[\\p{Cntrl}]", " ")
+                .replaceAll("[^\\s<>@,;]+@[^\\s<>@,;]+", "[address]")
+                .replaceAll("arn:[^\\s'\"]+", "[resource]")
+                .trim();
+        return status + " " + safeReply.substring(0, Math.min(safeReply.length(), 300));
     }
 
     void sendTest(Company company, String address, Template template) {
