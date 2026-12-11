@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -105,7 +106,8 @@ class AppointmentEmails {
                 });
     }
 
-    void accountCreated(Company company, String address, String name, PlatformController.Role role) {
+    void accountCreated(Company company, String address, String name, PlatformController.Role role,
+                        String initialPassword) {
         if (smtp == null && !graph.enabled()) return;
         String access = role == PlatformController.Role.COMPANY_ADMIN ? "administrador de empresa" : "empleado";
         var email = new Email(address, "Tu cuenta de CitaFlow · " + company.name(), """
@@ -114,12 +116,20 @@ class AppointmentEmails {
                 Ya tienes acceso a CitaFlow como %s de %s.
 
                 Entra a https://citaflow.evolthia.com/ y selecciona Acceso al equipo.
-                Usa el código de empresa %s y tu correo %s para iniciar sesión.
+                Tus datos de acceso:
+                Perfil: %s
+                Código de empresa: %s
+                Correo electrónico: %s
+                Contraseña: %s
+
+                Te invitamos a actualizar tu contraseña desde tu cuenta después de iniciar sesión.
 
                 Que tengas un excelente resto del día.
 
                 Equipo de %s
-                """.formatted(name, access, company.name(), company.slug(), address, company.name()), null);
+                """.formatted(name, access, company.name(), access, company.slug(), address,
+                initialPassword == null ? "Usa tu contraseña actual" : initialPassword, company.name()),
+                List.of(), "https://citaflow.evolthia.com/?company=" + company.slug());
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -178,7 +188,7 @@ class AppointmentEmails {
         return status + " " + safeReply.substring(0, Math.min(safeReply.length(), 300));
     }
 
-    void sendTest(Company company, String address, Template template) {
+    void sendTest(Company company, String address, Template template, Event event) {
         if (smtp == null && !graph.enabled()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is not configured");
         }
@@ -186,7 +196,11 @@ class AppointmentEmails {
         Email sample = message(company, 123, new Recipient("Cliente de ejemplo", address, "Profesional de ejemplo"),
                 start, start.plusSeconds(1800), template);
         try {
-            deliver(new Email(address, "[Prueba] " + sample.subject(), sample.text(), sample.image()));
+            if (event == Event.GENERAL_REMINDER) {
+                sendReminder(address, "[Prueba] " + sample.subject(), sample.text(), sample.images(), company);
+            } else {
+                deliver(new Email(address, "[Prueba] " + sample.subject(), sample.text(), sample.images()));
+            }
         } catch (MessagingException | RuntimeException failure) {
             LOG.warn("Test email delivery failed: company={}, error={}", company.slug(), deliveryError(failure));
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The email provider did not accept the test message");
@@ -204,18 +218,35 @@ class AppointmentEmails {
 
                 Para empezar, agrega los servicios que ofreces, crea tu equipo, asigna los servicios a cada profesional y define sus horarios. Después, revisa tus plantillas de notificaciones y comparte el enlace de reservas con tus clientes.
 
+                Tus datos de acceso:
+                Perfil: administrador de empresa
+                Código de empresa: %s
+                Correo electrónico: %s
+                Contraseña: usa tu contraseña actual.
+
                 Si necesitas ayuda para dar el primer paso, responde a este correo. Con gusto te acompañamos.
 
                 Equipo de CitaFlow
-                """.formatted(name, company.name());
+                """.formatted(name, company.name(), company.slug(), address);
         String setupUrl = "https://citaflow.evolthia.com/?company=" + company.slug();
-        var email = new Email(address, "Pon en marcha tu agenda en CitaFlow · " + company.name(), text, null, setupUrl);
+        var email = new Email(address, "Pon en marcha tu agenda en CitaFlow · " + company.name(), text, List.of(), setupUrl);
         try {
             deliver(email);
         } catch (MessagingException | RuntimeException failure) {
             LOG.warn("Setup reminder delivery failed: company={}, error={}", company.slug(), deliveryError(failure));
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The email provider did not accept the setup reminder");
         }
+    }
+
+    boolean configured() {
+        return smtp != null || graph.enabled();
+    }
+
+    void sendReminder(String recipient, String subject, String body, List<AppointmentEmailTemplates.Image> images,
+                      Company company) throws MessagingException {
+        if (!configured()) throw new MessagingException("Email delivery is not configured");
+        deliver(new Email(recipient, subject, body, images,
+                "https://citaflow.evolthia.com/?company=" + company.slug(), "Reservar una cita"));
     }
 
     private void deliver(Email email) throws MessagingException {
@@ -225,7 +256,7 @@ class AppointmentEmails {
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
         var related = new MimeMultipart("related");
         var html = new MimeBodyPart();
-        html.setContent(EmailLayout.render(email.subject(), email.text(), email.image() != null, email.setupUrl()),
+        html.setContent(EmailLayout.render(email.subject(), email.text(), email.images().size(), email.setupUrl(), email.actionLabel()),
                 "text/html; charset=UTF-8");
         related.addBodyPart(html);
         var logo = new MimeBodyPart();
@@ -238,16 +269,18 @@ class AppointmentEmails {
         logo.setContentID("<citaflow-logo>");
         logo.setDisposition(jakarta.mail.Part.INLINE);
         related.addBodyPart(logo);
-        if (email.image() != null) {
+        for (int index = 0; index < email.images().size(); index++) {
+            var attachment = email.images().get(index);
             var image = new MimeBodyPart();
-            image.setDataHandler(new DataHandler(new ByteArrayDataSource(email.image().data(), email.image().type())));
-            image.setContentID("<template-image>");
+            image.setDataHandler(new DataHandler(new ByteArrayDataSource(attachment.data(), attachment.type())));
+            image.setContentID("<template-image-" + index + ">");
+            image.setFileName(attachment.name());
             image.setDisposition(jakarta.mail.Part.INLINE);
             related.addBodyPart(image);
         }
         var plain = new MimeBodyPart();
-        plain.setText(email.setupUrl() == null ? email.text() : email.text() + "\nAbre CitaFlow: " + email.setupUrl(),
-                StandardCharsets.UTF_8.name());
+        plain.setText((email.setupUrl() == null ? email.text() : email.text() + "\nAbre CitaFlow: " + email.setupUrl())
+                + "\n\nPowered by Evolthia · https://evolthia.com/", StandardCharsets.UTF_8.name());
         var illustrated = new MimeBodyPart();
         illustrated.setContent(related);
         var alternatives = new MimeMultipart("alternative");
@@ -274,7 +307,7 @@ class AppointmentEmails {
                 "profesional", recipient.employee(), "cita", Long.toString(id), "dia", DAY.format(localStart),
                 "horario", schedule, "zonaHoraria", company.zone());
         String subject = AppointmentEmailTemplates.render(template.subject(), values).replaceAll("[\r\n]", " ");
-        return new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values), template.image());
+        return new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values), template.images());
     }
 
     @PreDestroy
@@ -292,6 +325,7 @@ class AppointmentEmails {
         BOOKED("Reserva agendada", "Registramos tu reserva. Está pendiente de confirmación.", true),
         UPDATED("Reserva actualizada", "Estos son los datos actualizados de tu reserva.", true),
         CONFIRMED("Reserva confirmada", "Tu reserva quedó confirmada. Te esperamos.", true),
+        GENERAL_REMINDER("Te esperamos en {{empresa}}", "", false),
         REMINDER("Recordatorio de tu cita", "Te recordamos tu próxima cita. Te esperamos.", true),
         CANCELLED("Reserva cancelada", "Tu reserva fue cancelada.", false),
         COMPLETED("Gracias por elegirnos", "Gracias por habernos preferido. Fue un gusto atenderte.", false);
@@ -307,6 +341,17 @@ class AppointmentEmails {
         }
 
         Template defaultTemplate() {
+            if (this == GENERAL_REMINDER) {
+                return new Template(subject, """
+                        Hola, {{cliente}}:
+
+                        Desde {{empresa}} queremos recordarte que estamos a tu disposición. Reserva tu próxima cita en CitaFlow cuando más te convenga.
+
+                        ¡Te esperamos!
+
+                        Equipo de {{empresa}}
+                        """);
+            }
             String body = """
                     Hola, {{cliente}}:
 
@@ -326,10 +371,13 @@ class AppointmentEmails {
         }
     }
 
-    private record Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image,
-                         String setupUrl) {
-        Email(String recipient, String subject, String text, AppointmentEmailTemplates.Image image) {
-            this(recipient, subject, text, image, null);
+    private record Email(String recipient, String subject, String text, List<AppointmentEmailTemplates.Image> images,
+                         String setupUrl, String actionLabel) {
+        Email(String recipient, String subject, String text, List<AppointmentEmailTemplates.Image> images, String setupUrl) {
+            this(recipient, subject, text, images, setupUrl, "Abrir CitaFlow");
+        }
+        Email(String recipient, String subject, String text, List<AppointmentEmailTemplates.Image> images) {
+            this(recipient, subject, text, images, null);
         }
     }
     private record Recipient(String name, String email, String employee) {}

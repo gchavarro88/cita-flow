@@ -5,16 +5,19 @@ import org.springframework.web.util.HtmlUtils;
 final class EmailLayout {
     private EmailLayout() {}
 
-    static String render(String subject, String text, boolean hasImage, String setupUrl) {
-        String image = hasImage ? """
-                <p style="margin:24px 0 0"><img src="cid:template-image" alt="Imagen de la notificación"
-                    style="display:block;max-width:100%;height:auto;border-radius:12px"></p>
-                """ : "";
+    static String render(String subject, String text, int imageCount, String setupUrl, String actionLabel) {
+        var images = new StringBuilder();
+        for (int index = 0; index < imageCount; index++) {
+            images.append("""
+                    <p style="margin:24px 0 0"><img src="cid:template-image-%d" alt="Imagen de la notificación"
+                        style="display:block;max-width:100%%;height:auto;border-radius:12px"></p>
+                    """.formatted(index));
+        }
         String action = setupUrl == null ? "" : """
                 <p style="margin:28px 0 0"><a href="%s"
                     style="display:inline-block;padding:13px 20px;background:#144b32;color:#ffffff;
-                    font-weight:bold;text-decoration:none;border-radius:8px">Abrir CitaFlow</a></p>
-                """.formatted(HtmlUtils.htmlEscape(setupUrl));
+                    font-weight:bold;text-decoration:none;border-radius:8px">%s</a></p>
+                """.formatted(HtmlUtils.htmlEscape(setupUrl), HtmlUtils.htmlEscape(actionLabel));
         return """
                 <!doctype html>
                 <html lang="es"><head><meta charset="utf-8">
@@ -24,20 +27,21 @@ final class EmailLayout {
                 <tr><td align="center" style="padding:24px 12px">
                 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0"
                     style="max-width:600px;border:1px solid #cde7d7;border-radius:16px;background:#ffffff">
-                <tr><td style="padding:24px 24px 20px;background:#d4f3df;border-radius:16px 16px 0 0">
+                <tr><td bgcolor="#082b1f" style="padding:24px 24px 20px;background:#082b1f;border-radius:16px 16px 0 0">
                     <img src="cid:citaflow-logo" width="148" alt="CitaFlow"
                         style="display:block;width:148px;max-width:100%%;height:auto">
-                    <h1 style="margin:16px 0 0;color:#144b32;font-size:24px;line-height:1.25">%s</h1>
+                    <h1 style="margin:16px 0 0;color:#ffffff;font-size:24px;line-height:1.25">%s</h1>
                 </td></tr>
                 <tr><td style="padding:24px;font-size:16px;line-height:1.65;overflow-wrap:anywhere">
                     %s%s%s
                 </td></tr>
                 <tr><td style="padding:16px 24px;border-top:1px solid #e1efe7;font-size:13px;color:#40624e">
-                    CitaFlow · Reservas y gestión de citas
+                    CitaFlow · Reservas y gestión de citas<br>
+                    <a href="https://evolthia.com/" style="color:#144b32;text-decoration:underline">Powered by Evolthia</a>
                 </td></tr>
                 </table></td></tr></table></body></html>
                 """.formatted(HtmlUtils.htmlEscape(subject),
                 HtmlUtils.htmlEscape(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>"),
-                image, action);
+                images, action);
     }
 }

@@ -91,6 +91,19 @@ class BookingController {
         return booking.list(registry.database(company.database()).jdbc(), access);
     }
 
+    @GetMapping("/companies/{slug}/booking-professionals")
+    List<Professional> bookingProfessionals(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        if (!access.roles().contains(PlatformController.Role.EMPLOYEE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        return registry.database(company.database()).jdbc().sql("""
+                SELECT id, name, specialization FROM employee WHERE account_id = ? ORDER BY name, id
+                """).param(access.account()).query((rs, row) -> new Professional(
+                rs.getLong("id"), rs.getString("name"), rs.getString("specialization"))).list();
+    }
+
     @GetMapping("/companies/{slug}/appointments/report")
     AppointmentReport report(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

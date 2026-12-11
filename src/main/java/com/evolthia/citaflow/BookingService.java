@@ -37,8 +37,11 @@ class BookingService {
     private static final String CODE_INDEX = "appointment_guest_token_hash";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SELECT = """
-            SELECT a.*, s.name AS service_name, sc.name AS service_category
+            SELECT a.*, s.name AS service_name, sc.name AS service_category, c.name AS customer_name,
+                   e.name AS employee_name
             FROM appointment a
+            JOIN customer c ON c.id = a.customer_id
+            JOIN employee e ON e.id = a.employee_id
             JOIN service s ON s.id = a.service_id
             LEFT JOIN service_category sc ON sc.id = s.category_id
             """;
@@ -121,6 +124,10 @@ class BookingService {
     }
 
     Reservation book(Company company, Access access, Guest guest, Booking request) {
+        if (request.price() != null && (guest != null || access == null
+                || (!access.admin() && !access.roles().contains(Role.EMPLOYEE)))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only staff can set appointment prices");
+        }
         if (guest == null) {
             return bookWithCode(company, access, null, request, null);
         }
@@ -147,7 +154,13 @@ class BookingService {
                     throw new BookingCodeCollision();
                 }
                 lockEmployee(request.employeeId());
+                if (guest == null && !access.admin() && access.roles().contains(Role.EMPLOYEE)
+                        && !jdbc.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ? AND account_id = ?)")
+                        .params(request.employeeId(), access.account()).query(Boolean.class).single()) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+                }
                 var offering = offering(jdbc, request.serviceId());
+                BigDecimal price = request.price() == null ? offering.price() : request.price();
                 Instant start = request.start();
                 Instant end = start.plusSeconds(offering.minutes() * 60L);
                 boolean provides = jdbc.sql("""
@@ -160,12 +173,12 @@ class BookingService {
                 long customer = guest == null ? customerId(jdbc, access, request.customerId())
                         : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
                 long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
-                        utc(start), utc(end), offering.price(), AppointmentEntity.Status.PENDING,
+                        utc(start), utc(end), price, AppointmentEntity.Status.PENDING,
                         codeHash)).id();
                 history(jdbc, id, access, "BOOKED", start);
                 emails.afterCommit(jdbc, company, id, customer, request.employeeId(), start, end, Event.BOOKED);
                 return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
-                        start, end, offering.price(), State.PENDING), code);
+                        start, end, price, State.PENDING), code);
             });
         } catch (DataIntegrityViolationException failure) {
             if (codeHash != null && isBookingCodeConflict(failure)) {
@@ -181,8 +194,8 @@ class BookingService {
                     .list().stream().map(Stored::appointment).toList();
         }
         return jdbc.sql(SELECT + """
-                WHERE (? AND employee_id IN (SELECT id FROM employee WHERE account_id = ?))
-                   OR (? AND customer_id IN (SELECT id FROM customer WHERE account_id = ?))
+                WHERE (? AND a.employee_id IN (SELECT id FROM employee WHERE account_id = ?))
+                   OR (? AND a.customer_id IN (SELECT id FROM customer WHERE account_id = ?))
                 ORDER BY a.starts DESC, a.id DESC LIMIT 200
                 """).params(access.roles().contains(Role.EMPLOYEE), access.account(),
                 access.roles().contains(Role.CUSTOMER), access.account()).query(BookingService::read)
@@ -247,7 +260,7 @@ class BookingService {
 
     Appointment manage(TenantDatabase db, Company company, long id, Access access, Change change) {
         var initial = find(db.jdbc(), id);
-        authorize(db.jdbc(), initial, access, change.token(), change.action());
+        authorize(db.jdbc(), initial, access, change.token(), change.email(), change.action());
         boolean employee = access != null && !access.admin() && access.roles().contains(Role.EMPLOYEE);
         if (employee && change.action() != Action.VIEW && change.action() != Action.COMPLETE
                 && change.action() != Action.CANCEL) {
@@ -260,7 +273,7 @@ class BookingService {
             JdbcClient jdbc = persistence.jdbc();
             lockEmployee(initial.appointment().employeeId());
             var stored = find(jdbc, id);
-            authorize(jdbc, stored, access, change.token(), change.action());
+            authorize(jdbc, stored, access, change.token(), change.email(), change.action());
             var appointment = stored.appointment();
             if (appointment.employeeId() != initial.appointment().employeeId()) {
                 throw conflict("The appointment changed. Reload before trying again");
@@ -335,7 +348,7 @@ class BookingService {
 
     private Appointment update(TenantDatabase db, Company company, long id, Access access, Booking booking, State next) {
         var initial = find(db.jdbc(), id);
-        authorize(db.jdbc(), initial, access, null, Action.COMPLETE);
+        authorize(db.jdbc(), initial, access, null, null, Action.COMPLETE);
         long originalEmployee = initial.appointment().employeeId();
         long nextEmployee = booking == null ? originalEmployee : booking.employeeId();
         if (!access.admin() && (originalEmployee != nextEmployee
@@ -347,7 +360,7 @@ class BookingService {
             lockEmployee(Math.min(originalEmployee, nextEmployee));
             if (originalEmployee != nextEmployee) lockEmployee(Math.max(originalEmployee, nextEmployee));
             var stored = find(jdbc, id);
-            authorize(jdbc, stored, access, null, Action.COMPLETE);
+            authorize(jdbc, stored, access, null, null, Action.COMPLETE);
             var current = stored.appointment();
             if (current.employeeId() != originalEmployee) {
                 throw conflict("The appointment is no longer editable");
@@ -436,12 +449,17 @@ class BookingService {
         return state == State.PENDING || state == State.CONFIRMED;
     }
 
-    private void authorize(JdbcClient jdbc, Stored stored, Access access, String token, Action action) {
+    private void authorize(JdbcClient jdbc, Stored stored, Access access, String token, String email, Action action) {
         boolean owner = false;
         boolean operator = false;
         var appointment = stored.appointment();
         if (access == null) {
             owner = token != null && stored.tokenHash() != null && MessageDigest.isEqual(stored.tokenHash(), hash(token));
+            if (!owner && email != null && !email.isBlank() && stored.tokenHash() != null) {
+                owner = jdbc.sql("SELECT email FROM customer WHERE id = ?")
+                        .param(appointment.customerId()).query(String.class).optional()
+                        .filter(address -> address.strip().equalsIgnoreCase(email.strip())).isPresent();
+            }
         } else if (access.admin()) {
             operator = true;
         } else {
@@ -458,6 +476,13 @@ class BookingService {
     private long customerId(JdbcClient jdbc, Access access, Long requested) {
         if (access.admin() && requested != null) {
             return jdbc.sql("SELECT id FROM customer WHERE id = ?").param(requested).query(Long.class).optional()
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
+        }
+        if (access.roles().contains(Role.EMPLOYEE) && requested != null) {
+            return jdbc.sql("""
+                    SELECT DISTINCT a.customer_id FROM appointment a JOIN employee e ON e.id = a.employee_id
+                    WHERE e.account_id = ? AND a.customer_id = ?
+                    """).params(access.account(), requested).query(Long.class).optional()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
         }
         if (!access.roles().contains(Role.CUSTOMER)) {
@@ -530,7 +555,8 @@ class BookingService {
                 rs.getLong("service_id"), rs.getObject("starts", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 rs.getObject("ends", LocalDateTime.class).toInstant(ZoneOffset.UTC), rs.getBigDecimal("price"),
                 State.valueOf(rs.getString("status")), rs.getString("service_name"),
-                rs.getString("service_category")), rs.getBytes("guest_token_hash"));
+                rs.getString("service_category"), rs.getString("customer_name"), rs.getString("employee_name")),
+                rs.getBytes("guest_token_hash"));
     }
 
     private void history(JdbcClient jdbc, long id, Access access, String action, Instant start) {
@@ -574,13 +600,24 @@ class BookingService {
     enum State { PENDING, CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
 
     record Booking(@Positive Long customerId, @Positive long employeeId, @Positive long serviceId,
-                   @NotNull @Schema(example = "2027-01-15T15:30:00Z") Instant start) {}
+                   @NotNull @Schema(example = "2027-01-15T15:30:00Z") Instant start,
+                   @DecimalMin("0.00") @Digits(integer = 10, fraction = 2) BigDecimal price) {
+        Booking(Long customerId, long employeeId, long serviceId, Instant start) {
+            this(customerId, employeeId, serviceId, start, null);
+        }
+    }
     record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
-    record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email @Size(max = 254) String email,
-                 @Size(max = 40) String phone) {}
-    record Change(@NotNull Action action, Instant start, @Size(max = 128) String token) {}
+    record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
+                 @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+    record Change(@NotNull Action action, Instant start, @Size(max = 128) String token,
+                  @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email) {}
     record Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
-                       BigDecimal price, State state, String serviceName, String serviceCategory) {
+                       BigDecimal price, State state, String serviceName, String serviceCategory, String customerName,
+                       String employeeName) {
+        Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
+                    BigDecimal price, State state, String serviceName, String serviceCategory) {
+            this(id, customerId, employeeId, serviceId, start, end, price, state, serviceName, serviceCategory, null, null);
+        }
         Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
                     BigDecimal price, State state) {
             this(id, customerId, employeeId, serviceId, start, end, price, state, null, null);

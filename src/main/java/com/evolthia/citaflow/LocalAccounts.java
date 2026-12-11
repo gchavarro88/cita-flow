@@ -54,6 +54,10 @@ class LocalAccounts {
         return find("a.subject = ?", subject);
     }
 
+    boolean matchesPassword(Identity account, String password) {
+        return password != null && passwords.matches(password, account.hash());
+    }
+
     void changePassword(String subject, String currentPassword, String newPassword) {
         var account = findBySubject(subject).filter(Identity::enabled)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
@@ -86,8 +90,13 @@ class LocalAccounts {
         return email.strip().toLowerCase(Locale.ROOT);
     }
 
-    record Credentials(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 160) String name,
-                       @NotBlank @Size(min = 8, max = 128) String password) {}
+    record Credentials(@NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email, @NotBlank @Size(max = 160) String name,
+                       @NotBlank @Size(min = 8, max = 128) String password) {
+        @Override
+        public String toString() {
+            return "Credentials[redacted]";
+        }
+    }
     record Identity(long id, String subject, boolean enabled, String email, String name, String hash,
                     boolean superAdmin) {}
 }

@@ -150,7 +150,8 @@ class PlatformController {
                     UPDATE company SET status = 'ACTIVE' WHERE id = ? AND status = 'PROVISIONING'
                     """).param(company.id()).update();
             if (activated == 1) {
-                grant(company, adminSubject, Role.COMPANY_ADMIN);
+                grant(company, adminSubject, Role.COMPANY_ADMIN,
+                        localAuth ? request.admin().password() : null);
                 master.sql("INSERT INTO subscription (company_id, plan_code) VALUES (?, 'FREE')")
                         .param(company.id()).update();
                 audit(token, company, "ACTIVATED");
@@ -189,6 +190,10 @@ class PlatformController {
     }
 
     long grant(Company company, String subject, Role role) {
+        return grant(company, subject, role, null);
+    }
+
+    long grant(Company company, String subject, Role role, String initialPassword) {
         master.sql("INSERT INTO account (subject) VALUES (?) ON DUPLICATE KEY UPDATE id = id")
                 .param(subject).update();
         Long id = master.sql("SELECT id FROM account WHERE subject = ? AND enabled = TRUE")
@@ -199,7 +204,8 @@ class PlatformController {
                 """).params(company.id(), id, role.name()).update();
         if (inserted == 1 && localAuth && (role == Role.COMPANY_ADMIN || role == Role.EMPLOYEE)) {
             localAccounts.findBySubject(subject).ifPresent(identity ->
-                    emails.accountCreated(company, identity.email(), identity.name(), role));
+                    emails.accountCreated(company, identity.email(), identity.name(), role,
+                            localAccounts.matchesPassword(identity, initialPassword) ? initialPassword : null));
         }
         return id;
     }
