@@ -27,6 +27,8 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
+import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -145,6 +147,13 @@ class AppointmentEmails {
     private static String deliveryError(Exception failure) {
         if (failure instanceof GraphMail.GraphMailException) {
             return failure.getMessage();
+        }
+        if (failure instanceof SMTPSendFailedException smtpFailure) {
+            return "SMTP send rejected (code " + smtpFailure.getReturnCode() + ")";
+        }
+        if (failure instanceof MessagingException mail
+                && mail.getNextException() instanceof SMTPAddressFailedException smtpFailure) {
+            return "SMTP recipient rejected (code " + smtpFailure.getReturnCode() + ")";
         }
         return failure.getClass().getSimpleName();
     }
