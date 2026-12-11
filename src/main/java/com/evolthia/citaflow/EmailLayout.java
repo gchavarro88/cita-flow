@@ -29,7 +29,7 @@ final class EmailLayout {
                     style="max-width:600px;border:1px solid #cde7d7;border-radius:16px;background:#ffffff">
                 <tr><td bgcolor="#082b1f" style="padding:24px 24px 20px;background:#082b1f;border-radius:16px 16px 0 0">
                     <img src="cid:citaflow-logo" width="148" alt="CitaFlow"
-                        style="display:block;width:148px;max-width:100%%;height:auto;opacity:0.82">
+                        style="display:block;width:148px;max-width:100%%;height:auto">
                     <h1 style="margin:16px 0 0;color:#ffffff;font-size:24px;line-height:1.25">%s</h1>
                 </td></tr>
                 <tr><td style="padding:24px;font-size:16px;line-height:1.65;overflow-wrap:anywhere">

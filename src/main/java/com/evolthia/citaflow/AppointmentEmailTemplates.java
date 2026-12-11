@@ -152,7 +152,7 @@ final class AppointmentEmailTemplates {
                                         && reader.read(0) != null) {
                                     boolean png = format.equalsIgnoreCase("PNG");
                                     String fileName = name == null || name.isBlank()
-                                            ? (png ? "imagen.png" : "imagen.jpg") : name;
+                                            ? (png ? "imagen.png" : "imagen.jpg") : name.replaceAll("[\\p{Cntrl}]", "_");
                                     return new Image(null, fileName, png ? "image/png" : "image/jpeg", data);
                                 }
                             } finally {
