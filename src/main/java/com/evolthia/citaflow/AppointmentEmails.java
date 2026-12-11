@@ -27,6 +27,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 import org.slf4j.Logger;
@@ -41,6 +42,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 class AppointmentEmails {
     private static final Logger LOG = LoggerFactory.getLogger(AppointmentEmails.class);
     private static final String SENDER = "info@evolthia.com";
+    private static final Pattern SES_DENIED_RESOURCE = Pattern.compile(
+            "on resource ['\"]?(arn:aws(?:-[a-z]+)*:ses:[a-z0-9-]+:[0-9]{12}:"
+                    + "(?:identity|configuration-set)/[a-zA-Z0-9_.+@-]+)");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern(
             "EEEE d 'de' MMMM 'de' uuuu", Locale.forLanguageTag("es-CO"));
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
@@ -167,6 +171,10 @@ class AppointmentEmails {
                 .replaceAll("[^\\s<>@,;]+@[^\\s<>@,;]+", "[address]")
                 .replaceAll("arn:[^\\s'\"]+", "[resource]")
                 .trim();
+        var resource = SES_DENIED_RESOURCE.matcher(reply);
+        if (resource.find()) {
+            status += " [SES denied resource: " + resource.group(1) + "]";
+        }
         return status + " " + safeReply.substring(0, Math.min(safeReply.length(), 300));
     }
 
