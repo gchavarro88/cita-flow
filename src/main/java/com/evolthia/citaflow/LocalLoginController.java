@@ -70,7 +70,7 @@ class LocalLoginController {
             return "PasswordChange[redacted]";
         }
     }
-    record Login(@NotBlank @Email @Size(max = 254) String email, @NotBlank @Size(max = 128) String password,
+    record Login(@NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email, @NotBlank @Size(max = 128) String password,
                  @NotNull Role role, @Size(max = 48) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") String company) {}
     record Session(String accessToken, String tokenType, long expiresIn, String name, String email, Role role,
                    String company) {}

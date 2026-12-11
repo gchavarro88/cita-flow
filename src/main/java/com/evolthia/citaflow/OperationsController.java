@@ -346,10 +346,10 @@ class OperationsController {
     record Employee(@NotBlank @Size(max = 255) String subject, @NotBlank @Size(max = 160) String name,
                     @Size(max = 160) String specialization) {}
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
-                   @NotBlank @Size(max = 160) String name, @Email @Size(max = 254) String email,
-                   @Size(max = 40) String phone) {}
-    record CustomerUpdate(@NotBlank @Size(max = 160) String name, @Email @Size(max = 254) String email,
-                          @Size(max = 40) String phone) {}
+                   @NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
+                   @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+    record CustomerUpdate(@NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
+                          @Pattern(regexp = ContactValidation.PHONE) String phone) {}
     record ScheduleGroup(@NotEmpty @Size(max = 7) Set<@NotNull @Min(1) @Max(7) Integer> days,
                          @NotNull LocalTime start, @NotNull LocalTime end) {}
     record Shift(@NotNull LocalTime start, @NotNull LocalTime end) {}

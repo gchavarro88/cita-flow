@@ -44,7 +44,7 @@ class LocalEmployeeController {
         long account = masterTransaction.execute(status -> accounts.create(subject, credentials, false));
         catalog.saveEmployee(company.database(), account,
                 new OperationsController.Employee(subject, credentials.name(), request.specialization()));
-        platform.grant(company, subject, PlatformController.Role.EMPLOYEE);
+        platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password());
     }
 
     record NewEmployee(@NotNull @Valid LocalAccounts.Credentials credentials,

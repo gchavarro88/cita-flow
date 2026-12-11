@@ -105,7 +105,8 @@ class AppointmentEmails {
                 });
     }
 
-    void accountCreated(Company company, String address, String name, PlatformController.Role role) {
+    void accountCreated(Company company, String address, String name, PlatformController.Role role,
+                        String initialPassword) {
         if (smtp == null && !graph.enabled()) return;
         String access = role == PlatformController.Role.COMPANY_ADMIN ? "administrador de empresa" : "empleado";
         var email = new Email(address, "Tu cuenta de CitaFlow · " + company.name(), """
@@ -114,12 +115,20 @@ class AppointmentEmails {
                 Ya tienes acceso a CitaFlow como %s de %s.
 
                 Entra a https://citaflow.evolthia.com/ y selecciona Acceso al equipo.
-                Usa el código de empresa %s y tu correo %s para iniciar sesión.
+                Tus datos de acceso:
+                Perfil: %s
+                Código de empresa: %s
+                Correo electrónico: %s
+                Contraseña: %s
+
+                Te invitamos a actualizar tu contraseña desde tu cuenta después de iniciar sesión.
 
                 Que tengas un excelente resto del día.
 
                 Equipo de %s
-                """.formatted(name, access, company.name(), company.slug(), address, company.name()), null);
+                """.formatted(name, access, company.name(), access, company.slug(), address,
+                initialPassword == null ? "Usa tu contraseña actual" : initialPassword, company.name()),
+                null, "https://citaflow.evolthia.com/?company=" + company.slug());
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 && TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -204,10 +213,16 @@ class AppointmentEmails {
 
                 Para empezar, agrega los servicios que ofreces, crea tu equipo, asigna los servicios a cada profesional y define sus horarios. Después, revisa tus plantillas de notificaciones y comparte el enlace de reservas con tus clientes.
 
+                Tus datos de acceso:
+                Perfil: administrador de empresa
+                Código de empresa: %s
+                Correo electrónico: %s
+                Contraseña: usa tu contraseña actual.
+
                 Si necesitas ayuda para dar el primer paso, responde a este correo. Con gusto te acompañamos.
 
                 Equipo de CitaFlow
-                """.formatted(name, company.name());
+                """.formatted(name, company.name(), company.slug(), address);
         String setupUrl = "https://citaflow.evolthia.com/?company=" + company.slug();
         var email = new Email(address, "Pon en marcha tu agenda en CitaFlow · " + company.name(), text, null, setupUrl);
         try {

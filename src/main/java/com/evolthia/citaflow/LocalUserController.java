@@ -46,7 +46,7 @@ class LocalUserController {
                     new OperationsController.Employee(subject, input.credentials().name(), input.specialization()));
         }
         transactions.executeWithoutResult(status -> platform.grant(company, subject,
-                PlatformController.Role.valueOf(input.role().name())));
+                PlatformController.Role.valueOf(input.role().name()), input.credentials().password()));
         return new User(id, subject, email, input.role());
     }
 
