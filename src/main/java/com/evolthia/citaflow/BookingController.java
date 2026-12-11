@@ -32,7 +32,8 @@ class BookingController {
     PublicCatalog services(@PathVariable String slug) {
         var company = platform.company(slug, true);
         var services = catalog.services(company.database());
-        return new PublicCatalog(company.name(), company.currency(), company.zone(), services);
+        return new PublicCatalog(company.name(), company.currency(), company.zone(), services,
+                CompanyProfile.get(registry.database(company.database()).jdbc()));
     }
 
     @GetMapping("/public/{slug}/availability")
@@ -85,10 +86,13 @@ class BookingController {
     }
 
     @GetMapping("/companies/{slug}/appointments")
-    List<Appointment> appointments(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+    List<Appointment> appointments(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         var company = platform.company(slug, true);
         var access = platform.access(company, jwt);
-        return booking.list(registry.database(company.database()).jdbc(), access);
+        var jdbc = registry.database(company.database()).jdbc();
+        return from == null && to == null ? booking.list(jdbc, access) : booking.list(jdbc, company, access, from, to);
     }
 
     @GetMapping("/companies/{slug}/booking-professionals")
@@ -145,7 +149,7 @@ class BookingController {
         return booking.manage(registry.database(company.database()), company, id, access, request);
     }
 
-    record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services) {}
+    record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services, CompanyProfile.View profile) {}
 
     record StatusChange(@NotNull State state) {}
 
