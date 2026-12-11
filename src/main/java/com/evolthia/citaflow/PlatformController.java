@@ -81,6 +81,30 @@ class PlatformController {
                         "status", company.status())).toList();
     }
 
+    @PostMapping("/platform/companies/{slug}/setup-reminder")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void sendSetupReminder(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+        requireSuperAdmin(token);
+        var company = company(slug, true);
+        var admin = master.sql("""
+                SELECT l.email, l.display_name
+                FROM membership m
+                JOIN account a ON a.id = m.account_id
+                JOIN local_credential l ON l.account_id = a.id
+                JOIN company c ON c.id = m.company_id
+                WHERE c.id = ? AND m.role = 'COMPANY_ADMIN' AND a.enabled = TRUE AND l.email <> ''
+                ORDER BY (a.subject = c.initial_admin_subject) DESC, a.id
+                LIMIT 1
+                """).param(company.id())
+                .query((rs, row) -> new ReminderRecipient(rs.getString("email"), rs.getString("display_name")))
+                .optional().orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNPROCESSABLE_ENTITY, "Company has no active administrator with an email address"));
+        emails.sendSetupReminder(company, admin.email(), admin.name());
+        audit(token, company, "SETUP_REMINDER_SENT");
+    }
+
+    private record ReminderRecipient(String email, String name) {}
+
     @PostMapping("/platform/companies")
     Company provision(@AuthenticationPrincipal Jwt token, @Valid @RequestBody CompanyRequest request) {
         requireSuperAdmin(token);
