@@ -28,7 +28,7 @@ class SecurityConfiguration {
                                     "/api/v1/public/*/slots").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/public/*/appointments",
                                     "/api/v1/public/*/appointments/manage",
-                                    "/api/v1/public/*/appointments/*/manage").permitAll()
+                                    "/api/v1/public/*/appointments/*/manage", "/api/v1/public/*/appointments/*/slots").permitAll()
                             .anyRequest().authenticated();
                 })
                 .oauth2ResourceServer(server -> server.jwt(Customizer.withDefaults()))

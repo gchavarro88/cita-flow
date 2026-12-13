@@ -76,6 +76,10 @@ class BookingService {
     }
 
     List<Slot> slots(JdbcClient jdbc, Company company, long service, long employee, LocalDate date) {
+        return slots(jdbc, company, service, employee, date, 0, null);
+    }
+
+    private List<Slot> slots(JdbcClient jdbc, Company company, long service, long employee, LocalDate date, long except, Long durationMinutes) {
         ZoneId zone = ZoneId.of(company.zone());
         Instant now = Instant.now();
         Instant limit = now.plus(365, ChronoUnit.DAYS);
@@ -98,21 +102,22 @@ class BookingService {
                 SELECT starts, ends FROM employee_time_off WHERE employee_id = :employee
                     AND starts < :dayEnd AND ends > :dayStart
                 UNION ALL
-                SELECT starts, ends FROM appointment WHERE employee_id = :employee AND status <> 'CANCELLED'
+                SELECT starts, ends FROM appointment WHERE employee_id = :employee AND status <> 'CANCELLED' AND id <> :except
                     AND starts < :dayEnd AND ends > :dayStart
-                """).param("employee", employee).param("dayStart", dayStart).param("dayEnd", dayEnd)
+                """).param("employee", employee).param("except", except).param("dayStart", dayStart).param("dayEnd", dayEnd)
                 .query((rs, row) -> new Interval(rs.getObject(1, LocalDateTime.class),
                         rs.getObject(2, LocalDateTime.class))).list();
         var schedule = shift.get();
+        long minutes = durationMinutes == null ? schedule.minutes() : durationMinutes;
         var first = date.atTime(schedule.start());
         if (first.getSecond() != 0) first = first.plusMinutes(1).withSecond(0);
         var last = date.atTime(schedule.end());
         var results = new ArrayList<Slot>();
-        for (var local = first; !local.plusMinutes(schedule.minutes()).isAfter(last); local = local.plusMinutes(30)) {
+        for (var local = first; !local.plusMinutes(minutes).isAfter(last); local = local.plusMinutes(30)) {
             var offsets = zone.getRules().getValidOffsets(local);
             if (offsets.size() != 1) continue;
             Instant start = local.toInstant(offsets.getFirst());
-            Instant end = start.plusSeconds(schedule.minutes() * 60L);
+            Instant end = start.plusSeconds(minutes * 60L);
             if (!start.isAfter(now) || start.isAfter(limit)
                     || !end.atZone(zone).getOffset().equals(offsets.getFirst())) continue;
             if (blocked.stream().noneMatch(period -> period.start().isBefore(utc(end))
@@ -121,6 +126,22 @@ class BookingService {
             }
         }
         return results;
+    }
+
+    List<Slot> rescheduleSlots(JdbcClient jdbc, Company company, long id, Access access, String email,
+                               LocalDate date, Long service, Long employee) {
+        var stored = find(jdbc, id);
+        authorize(jdbc, stored, access, null, email, Action.VIEW);
+        var current = stored.appointment();
+        if (access == null || !access.admin()) {
+            service = current.serviceId();
+            employee = current.employeeId();
+        }
+        long selectedService = service == null ? current.serviceId() : service;
+        long selectedEmployee = employee == null ? current.employeeId() : employee;
+        Long duration = selectedService == current.serviceId()
+                ? Duration.between(current.start(), current.end()).toMinutes() : null;
+        return slots(jdbc, company, selectedService, selectedEmployee, date, id, duration);
     }
 
     Reservation book(Company company, Access access, Guest guest, Booking request) {
@@ -220,7 +241,7 @@ class BookingService {
                 .query(BookingService::read).list().stream().map(Stored::appointment).toList();
     }
 
-    AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size) {
+    AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size, Long employeeId) {
         if (!access.admin() && !access.roles().contains(Role.EMPLOYEE)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
@@ -234,6 +255,7 @@ class BookingService {
         String filter = """
                 WHERE a.starts >= :start AND a.starts < :end
                   AND (:admin OR a.employee_id IN (SELECT id FROM employee WHERE account_id = :account))
+                  AND (:employeeId IS NULL OR a.employee_id = :employeeId)
                 """;
         return persistence.read(company.database(), () -> {
             var jdbc = persistence.jdbc();
@@ -241,7 +263,7 @@ class BookingService {
             Map<State, Long> states = new EnumMap<>(State.class);
             try (var entries = jdbc.sql("SELECT a.starts, a.status FROM appointment a " + filter)
                     .param("start", start).param("end", end).param("admin", access.admin())
-                    .param("account", access.account()).query((rs, row) -> new ActivityEntry(
+                    .param("account", access.account()).param("employeeId", employeeId).query((rs, row) -> new ActivityEntry(
                             rs.getObject("starts", LocalDateTime.class), State.valueOf(rs.getString("status"))))
                     .stream()) {
                 entries.forEach(entry -> {
@@ -259,7 +281,7 @@ class BookingService {
                     LEFT JOIN service_category sc ON sc.id = s.category_id
                     """ + filter + " ORDER BY a.starts DESC, a.id DESC LIMIT :size OFFSET :offset")
                     .param("start", start).param("end", end).param("admin", access.admin())
-                    .param("account", access.account()).param("size", size).param("offset", (long) page * size)
+                    .param("account", access.account()).param("employeeId", employeeId).param("size", size).param("offset", (long) page * size)
                     .query((rs, row) -> new ReportRow(read(rs, row).appointment(), rs.getString("customer_name"),
                             rs.getString("employee_name"), rs.getString("service_name"))).list();
             return new AppointmentReport(rows, total, activity, states);
@@ -311,9 +333,17 @@ class BookingService {
                     }
                     start = change.start();
                     end = start.plus(Duration.between(appointment.start(), appointment.end()));
-                    if (!available(jdbc, company, appointment.employeeId(), start, end, id)) {
+                    boolean provides = jdbc.sql("""
+                            SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
+                            """).params(appointment.employeeId(), appointment.serviceId()).query(Boolean.class).single();
+                    if (!provides || !available(jdbc, company, appointment.employeeId(), start, end, id)) {
                         throw conflict("Requested time is unavailable");
                     }
+                }
+                case CONFIRM -> {
+                    if (!start.isAfter(Instant.now())) throw conflict("Past appointments cannot be confirmed");
+                    if (appointment.state() == State.CONFIRMED) return appointment;
+                    next = State.CONFIRMED;
                 }
                 case CANCEL -> {
                     if (!employee && (access == null || !access.admin()) && !start.isAfter(Instant.now())) {
@@ -338,6 +368,7 @@ class BookingService {
             history(jdbc, id, access, switch (change.action()) {
                 case RESCHEDULE -> "RESCHEDULED";
                 case CANCEL -> "CANCELLED";
+                case CONFIRM -> "CONFIRMED";
                 case COMPLETE -> "COMPLETED";
                 case NO_SHOW -> "NO_SHOW";
                 default -> throw new IllegalStateException("Unexpected appointment action");
@@ -345,6 +376,7 @@ class BookingService {
             Event event = switch (change.action()) {
                 case RESCHEDULE -> start.equals(appointment.start()) ? null : Event.UPDATED;
                 case CANCEL -> Event.CANCELLED;
+                case CONFIRM -> Event.CONFIRMED;
                 case COMPLETE -> Event.COMPLETED;
                 default -> null;
             };
@@ -404,7 +436,8 @@ class BookingService {
             boolean serviceChanged = input.serviceId() != current.serviceId();
             boolean slotChanged = serviceChanged || nextEmployee != originalEmployee || !input.start().equals(current.start());
             boolean customerChanged = customer != current.customerId();
-            if (!access.admin() && (slotChanged || customerChanged)) {
+            if ((!access.admin() && (slotChanged || customerChanged))
+                    || (input.price() != null && (!access.admin() || access.account() == null))) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);
             }
 
@@ -434,11 +467,13 @@ class BookingService {
                 }
             }
 
+            if (input.price() != null) price = input.price();
+
             appointments.findById(id).orElseThrow().edit(customer, nextEmployee, input.serviceId(),
                     utc(input.start()), utc(end), price, AppointmentEntity.Status.valueOf(next.name()));
             history(jdbc, id, access, next == current.state() ? "EDITED" : next.name(), input.start());
             Event event = switch (next) {
-                case COMPLETED -> Event.COMPLETED;
+                case COMPLETED -> next != current.state() ? Event.COMPLETED : null;
                 case CONFIRMED -> next != current.state() ? Event.CONFIRMED
                         : slotChanged || customerChanged ? Event.UPDATED : null;
                 case PENDING -> next != current.state() || slotChanged || customerChanged ? Event.UPDATED : null;
@@ -473,7 +508,7 @@ class BookingService {
         var appointment = stored.appointment();
         if (access == null) {
             owner = token != null && stored.tokenHash() != null && MessageDigest.isEqual(stored.tokenHash(), hash(token));
-            if (!owner && email != null && !email.isBlank() && stored.tokenHash() != null) {
+            if (!owner && email != null && !email.isBlank()) {
                 owner = jdbc.sql("SELECT email FROM customer WHERE id = ?")
                         .param(appointment.customerId()).query(String.class).optional()
                         .filter(address -> address.strip().equalsIgnoreCase(email.strip())).isPresent();
@@ -614,7 +649,7 @@ class BookingService {
         return new ResponseStatusException(HttpStatus.CONFLICT, message);
     }
 
-    enum Action { VIEW, RESCHEDULE, CANCEL, COMPLETE, NO_SHOW }
+    enum Action { VIEW, RESCHEDULE, CONFIRM, CANCEL, COMPLETE, NO_SHOW }
     enum State { PENDING, CONFIRMED, CANCELLED, COMPLETED, NO_SHOW }
 
     record Booking(@Positive Long customerId, @Positive long employeeId, @Positive long serviceId,
