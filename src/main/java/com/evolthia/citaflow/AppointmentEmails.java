@@ -1,6 +1,7 @@
 package com.evolthia.citaflow;
 
 import com.evolthia.citaflow.AppointmentEmailTemplates.Template;
+import com.evolthia.citaflow.EmailLayout.Kind;
 import com.evolthia.citaflow.PlatformController.Company;
 import jakarta.annotation.PreDestroy;
 import jakarta.activation.DataHandler;
@@ -258,39 +259,53 @@ class AppointmentEmails {
                 BookingCalendar.links(company, id, recipient, start, end), BookingCalendar.ics(company, id, start, end)));
     }
 
+    private static void addMailIcon(MimeMultipart related, String name) throws MessagingException {
+        var image = new MimeBodyPart();
+        try (var stream = new ClassPathResource("mail/" + name + ".png").getInputStream()) {
+            image.setDataHandler(new DataHandler(new ByteArrayDataSource(stream, "image/png")));
+        } catch (java.io.IOException failure) {
+            throw new MessagingException("Could not load email icon " + name, failure);
+        }
+        image.setContentID("<" + name + ">");
+        image.setDisposition(jakarta.mail.Part.INLINE);
+        related.addBodyPart(image);
+    }
+
     private void deliver(Email email) throws MessagingException {
         var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
         var related = new MimeMultipart("related");
-        var html = new MimeBodyPart();
-        html.setContent(EmailLayout.render(email.subject(), email.text(), email.images().size(), email.setupUrl(), email.actionLabel(), email.actions()),
-                "text/html; charset=UTF-8");
-        related.addBodyPart(html);
-        var logo = new MimeBodyPart();
-        CompanyProfile.Logo companyLogo = null;
+        CompanyProfile.Details companyProfile = null;
         if (email.company() != null) {
             try {
-                companyLogo = CompanyProfile.logo(registry.database(email.company().database()).jdbc());
+                companyProfile = CompanyProfile.details(registry.database(email.company().database()).jdbc());
             } catch (RuntimeException failure) {
-                LOG.warn("Company email logo unavailable: company={}, error={}",
+                LOG.warn("Company email profile unavailable: company={}, error={}",
                         email.company().slug(), failure.getClass().getSimpleName());
             }
         }
+        var companyLogo = companyProfile == null ? null : companyProfile.logo();
+        String companyName = email.company() == null ? null : email.company().name();
+        var html = new MimeBodyPart();
+        html.setContent(EmailLayout.render(email.subject(), email.text(), email.images().size(),
+                        email.setupUrl(), email.actionLabel(), email.actions(), companyName, companyProfile),
+                "text/html; charset=UTF-8");
+        related.addBodyPart(html);
+        addMailIcon(related, "citaflow-logo");
         if (companyLogo != null) {
+            var logo = new MimeBodyPart();
             logo.setDataHandler(new DataHandler(new ByteArrayDataSource(companyLogo.data(), companyLogo.type())));
-        } else {
-            var logoResource = new ClassPathResource("mail/citaflow-logo.png");
-            try (var stream = logoResource.getInputStream()) {
-                logo.setDataHandler(new DataHandler(new ByteArrayDataSource(stream, "image/png")));
-            } catch (java.io.IOException failure) {
-                throw new MessagingException("Could not load CitaFlow logo", failure);
+            logo.setContentID("<company-logo>");
+            logo.setDisposition(jakarta.mail.Part.INLINE);
+            related.addBodyPart(logo);
+        }
+        for (var kind : List.of(Kind.GOOGLE, Kind.MICROSOFT)) {
+            if (email.actions().stream().anyMatch(action -> action.kind() == kind)) {
+                addMailIcon(related, kind.icon);
             }
         }
-        logo.setContentID("<citaflow-logo>");
-        logo.setDisposition(jakarta.mail.Part.INLINE);
-        related.addBodyPart(logo);
         for (int index = 0; index < email.images().size(); index++) {
             var attachment = email.images().get(index);
             var image = new MimeBodyPart();
@@ -304,6 +319,7 @@ class AppointmentEmails {
         plain.setText((email.setupUrl() == null ? email.text() : email.text() + "\nAbre CitaFlow: " + email.setupUrl())
                 + email.actions().stream().map(action -> "\n" + action.label() + ": " + action.url()).reduce("", String::concat)
                 + (email.calendar() == null ? "" : "\nPara iPhone y otros calendarios, abre el archivo cita.ics adjunto.")
+                + EmailLayout.plainContact(companyName, companyProfile)
                 + "\n\nPowered by Evolthia · https://evolthia.com/", StandardCharsets.UTF_8.name());
         var illustrated = new MimeBodyPart();
         illustrated.setContent(related);
@@ -352,13 +368,13 @@ class AppointmentEmails {
             if (event == Event.BOOKED) {
                 if (sample) {
                     String portal = "https://citaflow.evolthia.com/?company=" + company.slug() + "#manage";
-                    actions.add(new EmailLayout.Action("Confirmar cita", portal + "&action=CONFIRM"));
-                    actions.add(new EmailLayout.Action("Reprogramar cita", portal + "&action=RESCHEDULE"));
-                    actions.add(new EmailLayout.Action("Cancelar cita", portal + "&action=CANCEL"));
+                    actions.add(new EmailLayout.Action(Kind.CONFIRM, portal + "&action=CONFIRM"));
+                    actions.add(new EmailLayout.Action(Kind.RESCHEDULE, portal + "&action=RESCHEDULE"));
+                    actions.add(new EmailLayout.Action(Kind.CANCEL, portal + "&action=CANCEL"));
                 } else {
-                    actions.add(BookingCalendar.manage(company, id, recipient.email(), "CONFIRM", "Confirmar cita"));
-                    actions.add(BookingCalendar.manage(company, id, recipient.email(), "RESCHEDULE", "Reprogramar cita"));
-                    actions.add(BookingCalendar.manage(company, id, recipient.email(), "CANCEL", "Cancelar cita"));
+                    actions.add(BookingCalendar.manage(company, id, recipient.email(), Kind.CONFIRM));
+                    actions.add(BookingCalendar.manage(company, id, recipient.email(), Kind.RESCHEDULE));
+                    actions.add(BookingCalendar.manage(company, id, recipient.email(), Kind.CANCEL));
                 }
             }
             actions.addAll(BookingCalendar.links(company, id, sample ? null : recipient.email(), start, end));

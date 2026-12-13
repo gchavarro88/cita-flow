@@ -1,6 +1,7 @@
 package com.evolthia.citaflow;
 
 import com.evolthia.citaflow.PlatformController.Company;
+import com.evolthia.citaflow.EmailLayout.Kind;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -13,19 +14,19 @@ final class BookingCalendar {
 
     private BookingCalendar() {}
 
-    static EmailLayout.Action manage(Company company, long id, String email, String action, String label) {
-        return new EmailLayout.Action(label, "https://citaflow.evolthia.com/?company=" + encode(company.slug())
-                + "#manage&number=" + id + "&email=" + encode(email) + "&action=" + action);
+    static EmailLayout.Action manage(Company company, long id, String email, Kind kind) {
+        return new EmailLayout.Action(kind, "https://citaflow.evolthia.com/?company=" + encode(company.slug())
+                + "#manage&number=" + id + "&email=" + encode(email) + "&action=" + kind.name());
     }
 
     static List<EmailLayout.Action> links(Company company, long id, String email, Instant start, Instant end) {
         String title = "Cita #" + id + " · " + company.name();
         var actions = new java.util.ArrayList<>(List.of(
-                new EmailLayout.Action("Agregar al calendario de Google", "https://calendar.google.com/calendar/render?action=TEMPLATE&text="
+                new EmailLayout.Action(Kind.GOOGLE, "https://calendar.google.com/calendar/render?action=TEMPLATE&text="
                         + encode(title) + "&dates=" + UTC.format(start) + "/" + UTC.format(end)),
-                new EmailLayout.Action("Agregar al calendario de Microsoft", "https://outlook.live.com/calendar/0/deeplink/compose?subject="
+                new EmailLayout.Action(Kind.MICROSOFT, "https://outlook.live.com/calendar/0/deeplink/compose?subject="
                         + encode(title) + "&startdt=" + encode(start.toString()) + "&enddt=" + encode(end.toString()))));
-        if (email != null) actions.add(manage(company, id, email, "CALENDAR", "Agregar al calendario de iPhone / Apple"));
+        if (email != null) actions.add(manage(company, id, email, Kind.CALENDAR));
         return actions;
     }
 
