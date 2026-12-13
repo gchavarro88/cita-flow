@@ -11,19 +11,22 @@ final class CompanyProfile {
     private CompanyProfile() {}
 
     static View get(JdbcClient jdbc) {
-        return jdbc.sql("SELECT contact_email, contact_phone, address, logo_type, logo_data FROM company_profile WHERE id = 1")
-                .query((rs, row) -> {
-                    byte[] logo = rs.getBytes("logo_data");
-                    return new View(rs.getString("contact_email"), rs.getString("contact_phone"), rs.getString("address"),
-                            logo == null ? null : "data:" + rs.getString("logo_type") + ";base64," + Base64.getEncoder().encodeToString(logo));
-                }).optional().orElse(new View(null, null, null, null));
+        var details = details(jdbc);
+        var logo = details.logo();
+        return new View(details.email(), details.phone(), details.address(),
+                logo == null ? null : "data:" + logo.type() + ";base64," + Base64.getEncoder().encodeToString(logo.data()));
     }
 
-    static Logo logo(JdbcClient jdbc) {
-        return jdbc.sql("SELECT logo_type, logo_data FROM company_profile WHERE id = 1 AND logo_data IS NOT NULL")
-                .query((rs, row) -> new Logo(rs.getString("logo_type"), rs.getBytes("logo_data")))
-                .optional().orElse(null);
+    static Details details(JdbcClient jdbc) {
+        return jdbc.sql("SELECT contact_email, contact_phone, address, logo_type, logo_data FROM company_profile WHERE id = 1")
+                .query((rs, row) -> {
+                    byte[] data = rs.getBytes("logo_data");
+                    return new Details(rs.getString("contact_email"), rs.getString("contact_phone"),
+                            rs.getString("address"), data == null ? null : new Logo(rs.getString("logo_type"), data));
+                }).optional().orElse(new Details(null, null, null, null));
     }
+
+    record Details(String email, String phone, String address, Logo logo) {}
 
     record Logo(String type, byte[] data) {}
 
