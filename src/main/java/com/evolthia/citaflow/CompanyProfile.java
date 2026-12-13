@@ -19,6 +19,14 @@ final class CompanyProfile {
                 }).optional().orElse(new View(null, null, null, null));
     }
 
+    static Logo logo(JdbcClient jdbc) {
+        return jdbc.sql("SELECT logo_type, logo_data FROM company_profile WHERE id = 1 AND logo_data IS NOT NULL")
+                .query((rs, row) -> new Logo(rs.getString("logo_type"), rs.getBytes("logo_data")))
+                .optional().orElse(null);
+    }
+
+    record Logo(String type, byte[] data) {}
+
     static void save(JdbcClient jdbc, Input input) {
         var logo = input.logo() == null ? null : AppointmentEmailTemplates.decodeImage(input.logo(), null);
         boolean replaceLogo = logo != null || input.removeLogo();

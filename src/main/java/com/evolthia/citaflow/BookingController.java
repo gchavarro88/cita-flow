@@ -85,6 +85,26 @@ class BookingController {
         return booking.manage(registry.database(company.database()), company, id, null, request);
     }
 
+    @PostMapping("/public/{slug}/appointments/{id}/slots")
+    List<Slot> guestSlots(@PathVariable String slug, @PathVariable long id, @Valid @RequestBody SlotQuery query) {
+        var company = platform.company(slug, true);
+        return booking.rescheduleSlots(registry.database(company.database()).jdbc(), company, id, null,
+                query.email(), query.date(), null, null);
+    }
+
+    @PostMapping("/companies/{slug}/appointments/{id}/slots")
+    List<Slot> staffSlots(@PathVariable String slug, @PathVariable long id, @AuthenticationPrincipal Jwt jwt,
+                          @Valid @RequestBody SlotQuery query) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        access.requireAdmin();
+        return booking.rescheduleSlots(registry.database(company.database()).jdbc(), company, id, access,
+                null, query.date(), query.serviceId(), query.employeeId());
+    }
+
+    record SlotQuery(@NotNull LocalDate date, @jakarta.validation.constraints.Email String email,
+                     Long serviceId, Long employeeId) {}
+
     @GetMapping("/companies/{slug}/appointments")
     List<Appointment> appointments(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -112,9 +132,10 @@ class BookingController {
     AppointmentReport report(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-                             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+                             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
+                             @RequestParam(required = false) Long employeeId) {
         var company = platform.company(slug, true);
-        return booking.report(company, platform.access(company, jwt), from, to, page, size);
+        return booking.report(company, platform.access(company, jwt), from, to, page, size, employeeId);
     }
 
     @PostMapping("/companies/{slug}/appointments")
