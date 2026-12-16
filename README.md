@@ -46,6 +46,46 @@ mediante Systems Manager. Tras desplegar, comprueba la entrega en **Envío de No
 Para entornos que usan SMTP con STARTTLS, conserva `CITAFLOW_GRAPH_MAIL_ENABLED=false` y
 configura `SPRING_MAIL_PASSWORD` y las variables del proveedor indicadas en `.env.example`.
 
+### WhatsApp para reservas del portal público
+
+Aplica `citaflow-ui-whatsapp-reservas.patch` en el repositorio del portal. El formulario envía
+`guest.whatsAppOptIn` cuando el cliente marca la casilla de WhatsApp. El sistema
+guarda la reserva primero y envía la notificación al celular internacional que el cliente
+indicó, además del correo.
+
+En WhatsApp Manager crea una plantilla **Utility** llamada `citaflow_reserva_agendada_v1` con
+idioma **Español** (`es`), variables posicionales y este cuerpo:
+
+```text
+Hola, {{1}}:
+
+Registramos tu reserva. Está pendiente de confirmación.
+
+Empresa: {{2}}
+Profesional: {{3}}
+Cita: #{{4}}
+Día: {{5}}
+Horario: {{6}} ({{7}})
+
+Recuerda llegar 10 minutos antes de tu cita.
+
+Que tengas un excelente resto del día.
+
+Equipo de {{8}}.
+```
+
+Ejemplos de variables en orden: Ana, Master Barber, Daniel, 123, lunes 21 de diciembre de 2026,
+15:00 a 15:30, America/Bogota, Master Barber. Agrega seis botones de respuesta rápida en este orden:
+**Confirmar cita**, **Reprogramar cita**, **Cancelar cita**, **Google**, **Microsoft** y
+**Apple Calendar / iPhone**. El webhook devuelve el enlace correspondiente al pulsarlos.
+La plantilla sigue el correo predeterminado. Los cambios de redacción del correo requieren
+actualizar la plantilla de WhatsApp y obtener su aprobación.
+
+Suscribe el webhook a `messages`. En el entorno privado del backend configura las variables
+`CITAFLOW_WHATSAPP_*` de `.env.example` con el número remitente habilitado y el token de acceso
+de Meta. Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` tras aprobar la plantilla. Prueba
+una reserva en el portal, marca WhatsApp y verifica la recepción de ambos avisos y los botones.
+
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.

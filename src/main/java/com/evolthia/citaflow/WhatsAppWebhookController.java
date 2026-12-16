@@ -1,5 +1,6 @@
 package com.evolthia.citaflow;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.io.IOException;
 
 @RestController
 @RequestMapping(WhatsAppWebhookController.PATH)
@@ -30,12 +32,17 @@ class WhatsAppWebhookController {
 
     private final byte[] verifyToken;
     private final byte[] appSecret;
+    private final ObjectMapper json;
+    private final WhatsAppBookings bookings;
 
     WhatsAppWebhookController(
             @Value("${CITAFLOW_WHATSAPP_WEBHOOK_VERIFY_TOKEN:}") String verifyToken,
-            @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret) {
+            @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret,
+            ObjectMapper json, WhatsAppBookings bookings) {
         this.verifyToken = verifyToken.getBytes(StandardCharsets.UTF_8);
         this.appSecret = appSecret.getBytes(StandardCharsets.UTF_8);
+        this.json = json;
+        this.bookings = bookings;
     }
 
     @GetMapping(produces = MediaType.TEXT_PLAIN_VALUE)
@@ -55,7 +62,7 @@ class WhatsAppWebhookController {
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<Void> receive(
             @RequestHeader(value = "X-Hub-Signature-256", defaultValue = "") String signature,
-            @RequestBody byte[] body) throws GeneralSecurityException {
+            @RequestBody byte[] body) throws GeneralSecurityException, IOException {
         if (appSecret.length == 0) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build();
         }
@@ -68,7 +75,11 @@ class WhatsAppWebhookController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
-        LOGGER.info("Se recibió un webhook de WhatsApp con firma válida");
+        var event = json.readTree(body);
+        if ("whatsapp_business_account".equals(event.path("object").asText())) {
+            bookings.receive(event);
+        }
+        LOGGER.debug("Se recibió un webhook de WhatsApp con firma válida");
         return ResponseEntity.ok().build();
     }
 }

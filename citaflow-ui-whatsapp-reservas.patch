@@ -1,0 +1,29 @@
+--- a/src/ReservationPortal.jsx
++++ b/src/ReservationPortal.jsx
+@@ -75,9 +75,15 @@
+       name: fields.get('name').trim(),
+       phone: phoneValue(fields),
+       email: fields.get('email').trim(),
++      whatsAppOptIn: fields.has('whatsAppOptIn'),
+     }
+     if (!details.name) {
+       notify('error', 'Escribe tu nombre completo.')
++      return
++    }
++    if (details.whatsAppOptIn && !details.phone) {
++      form.elements.namedItem('phone')?.focus()
++      notify('error', 'Ingresa tu celular para recibir la notificación por WhatsApp.')
+       return
+     }
+     const controller = new AbortController()
+@@ -161,6 +167,10 @@
+         <p>{serviceLabel(service)} · {(slot?.professional ?? professional).name}<br />{showDate(slot.start, catalog.timeZone)}</p>
+         <label>Nombre completo<input name="name" defaultValue={guest?.name} autoComplete="name" required maxLength={160} /></label>
+         <PhoneField label="Celular (opcional)" defaultValue={guest?.phone} />
++        <label className="confirm">
++          <input name="whatsAppOptIn" type="checkbox" defaultChecked={guest?.whatsAppOptIn} />
++          Quiero recibir la notificación de esta reserva por WhatsApp de CitaFlow.
++        </label>
+         <label>Correo electrónico<input name="email" defaultValue={guest?.email} type="email" pattern={emailPattern} autoComplete="email" required maxLength={254} /></label>
+         <label className="confirm"><input type="checkbox" required data-required-message="Debes aceptar el uso de tus datos para confirmar la reserva." />Acepto el uso de mis datos para gestionar esta reserva.</label>
+         <div className="portal-actions portal-step-actions">

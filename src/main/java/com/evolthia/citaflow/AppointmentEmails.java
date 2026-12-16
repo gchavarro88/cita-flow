@@ -348,8 +348,8 @@ class AppointmentEmails {
         }
     }
 
-    private static Email message(Company company, long id, Recipient recipient,
-                                             Instant start, Instant end, Template template, Event event, boolean sample) {
+    static Map<String, String> appointmentValues(Company company, long id, String customer, String employee,
+                                                 Instant start, Instant end) {
         var zone = ZoneId.of(company.zone());
         var localStart = start.atZone(zone);
         var localEnd = end.atZone(zone);
@@ -357,9 +357,14 @@ class AppointmentEmails {
         if (!localStart.toLocalDate().equals(localEnd.toLocalDate())) {
             schedule += " del " + DAY.format(localEnd);
         }
-        Map<String, String> values = Map.of("empresa", company.name(), "cliente", recipient.name(),
-                "profesional", recipient.employee(), "cita", Long.toString(id), "dia", DAY.format(localStart),
+        return Map.of("empresa", company.name(), "cliente", customer,
+                "profesional", employee, "cita", Long.toString(id), "dia", DAY.format(localStart),
                 "horario", schedule, "zonaHoraria", company.zone());
+    }
+
+    private static Email message(Company company, long id, Recipient recipient,
+                                 Instant start, Instant end, Template template, Event event, boolean sample) {
+        var values = appointmentValues(company, id, recipient.name(), recipient.employee(), start, end);
         String subject = AppointmentEmailTemplates.render(template.subject(), values).replaceAll("[\r\n]", " ");
         var email = new Email(recipient.email(), subject, AppointmentEmailTemplates.render(template.body(), values), template.images())
                 .withCompany(company);
