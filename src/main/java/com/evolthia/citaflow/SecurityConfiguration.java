@@ -23,6 +23,8 @@ class SecurityConfiguration {
                         access.requestMatchers(HttpMethod.GET, "/swagger-ui.html", "/swagger-ui/**",
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
+                    access.requestMatchers(HttpMethod.GET, WhatsAppWebhookController.PATH).permitAll()
+                            .requestMatchers(HttpMethod.POST, WhatsAppWebhookController.PATH).permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
                                     "/api/v1/public/*/availability", "/api/v1/public/*/professionals",
                                     "/api/v1/public/*/slots").permitAll()
