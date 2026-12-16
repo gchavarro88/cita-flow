@@ -51,14 +51,16 @@ class BookingService {
     private final CustomerRepository customers;
     private final EmployeeRepository employees;
     private final AppointmentEmails emails;
+    private final WhatsAppBookings whatsApp;
 
     BookingService(TenantPersistence persistence, AppointmentRepository appointments, EmployeeRepository employees,
-                   CustomerRepository customers, AppointmentEmails emails) {
+                   CustomerRepository customers, AppointmentEmails emails, WhatsAppBookings whatsApp) {
         this.persistence = persistence;
         this.appointments = appointments;
         this.customers = customers;
         this.employees = employees;
         this.emails = emails;
+        this.whatsApp = whatsApp;
     }
 
     private void lockEmployee(long id) {
@@ -198,6 +200,9 @@ class BookingService {
                         codeHash)).id();
                 history(jdbc, id, access, "BOOKED", start);
                 emails.afterCommit(jdbc, company, id, customer, request.employeeId(), start, end, Event.BOOKED);
+                if (guest != null && guest.whatsAppOptIn()) {
+                    whatsApp.afterCommit(company, id, guest.phone());
+                }
                 return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
             });
@@ -661,7 +666,7 @@ class BookingService {
     }
     record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
     record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                 @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {}
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token,
                   @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email) {}
     record Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,

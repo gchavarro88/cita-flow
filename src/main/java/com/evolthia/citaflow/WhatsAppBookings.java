@@ -1,0 +1,240 @@
+package com.evolthia.citaflow;
+
+import com.evolthia.citaflow.EmailLayout.Action;
+import com.evolthia.citaflow.EmailLayout.Kind;
+import com.evolthia.citaflow.PlatformController.Company;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+@Component
+class WhatsAppBookings {
+    private static final Logger LOG = LoggerFactory.getLogger(WhatsAppBookings.class);
+    private static final List<Kind> BUTTONS = List.of(
+            Kind.CONFIRM, Kind.RESCHEDULE, Kind.CANCEL, Kind.GOOGLE, Kind.MICROSOFT, Kind.CALENDAR);
+    private static final List<String> BODY_FIELDS = List.of(
+            "cliente", "empresa", "profesional", "cita", "dia", "horario", "zonaHoraria", "empresa");
+
+    private final TenantRegistry tenants;
+    private final PlatformController platform;
+    private final ObjectMapper json;
+    private final boolean enabled;
+    private final String accessToken;
+    private final String senderId;
+    private final String template;
+    private final String language;
+    private final byte[] signingKey;
+    private final URI messagesUri;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final ThreadPoolExecutor delivery = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(128), task -> new Thread(task, "whatsapp-booking"));
+
+    WhatsAppBookings(TenantRegistry tenants, PlatformController platform, ObjectMapper json,
+                     @Value("${CITAFLOW_WHATSAPP_BOOKING_ENABLED:false}") boolean enabled,
+                     @Value("${CITAFLOW_WHATSAPP_API_VERSION:v25.0}") String version,
+                     @Value("${CITAFLOW_WHATSAPP_PHONE_NUMBER_ID:}") String senderId,
+                     @Value("${CITAFLOW_WHATSAPP_ACCESS_TOKEN:}") String accessToken,
+                     @Value("${CITAFLOW_WHATSAPP_BOOKING_TEMPLATE:citaflow_reserva_agendada_v1}") String template,
+                     @Value("${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es}") String language,
+                     @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret) {
+        this.tenants = tenants;
+        this.platform = platform;
+        this.json = json;
+        this.senderId = senderId;
+        this.accessToken = accessToken;
+        this.template = template;
+        this.language = language;
+        this.signingKey = appSecret.getBytes(StandardCharsets.UTF_8);
+        this.enabled = enabled && version.matches("v[0-9]+\\.[0-9]+") && senderId.matches("[0-9]+")
+                && !accessToken.isBlank() && !appSecret.isBlank() && !template.isBlank() && !language.isBlank();
+        this.messagesUri = this.enabled
+                ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
+        if (enabled && !this.enabled) {
+            LOG.warn("WhatsApp booking notifications are disabled because the configuration is incomplete");
+        }
+    }
+
+    void afterCommit(Company company, long id, String phone) {
+        String recipient = internationalNumber(phone);
+        if (!enabled || recipient.isEmpty()) return;
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                enqueue(() -> appointment(company, id)
+                        .filter(appointment -> recipient.equals(internationalNumber(appointment.phone())))
+                        .ifPresent(appointment -> sendTemplate(company, id, recipient, appointment)));
+            }
+        });
+    }
+
+    void receive(JsonNode event) {
+        if (!enabled) return;
+        for (var entry : event.path("entry")) {
+            for (var change : entry.path("changes")) {
+                if (!"messages".equals(change.path("field").asText())) continue;
+                var value = change.path("value");
+                if (!senderId.equals(value.path("metadata").path("phone_number_id").asText())) continue;
+                for (var message : value.path("messages")) {
+                    if (!"button".equals(message.path("type").asText())) continue;
+                    String payload = message.path("button").path("payload").asText();
+                    String sender = internationalNumber(message.path("from").asText());
+                    if (!sender.isEmpty()) {
+                        enqueue(() -> replyToButton(payload, sender));
+                    }
+                }
+            }
+        }
+    }
+
+    private void sendTemplate(Company company, long id, String recipient, Appointment appointment) {
+        var values = AppointmentEmails.appointmentValues(company, id, appointment.customer(), appointment.employee(),
+                appointment.start(), appointment.end());
+        var parameters = BODY_FIELDS.stream()
+                .map(values::get)
+                .map(value -> Map.of("type", "text", "text", value.replaceAll("\\s+", " ").strip()))
+                .toList();
+        var components = new ArrayList<Map<String, Object>>();
+        components.add(Map.of("type", "body", "parameters", parameters));
+        for (int index = 0; index < BUTTONS.size(); index++) {
+            Kind kind = BUTTONS.get(index);
+            String action = company.slug() + ":" + id + ":" + kind.name();
+            components.add(Map.of("type", "button", "sub_type", "quick_reply", "index", Integer.toString(index),
+                    "parameters", List.of(Map.of("type", "payload", "payload", action + ":" + signature(action, recipient)))));
+        }
+        post(Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", template, "language", Map.of("code", language), "components", components)));
+    }
+
+    private void replyToButton(String payload, String sender) {
+        var parts = payload.split(":", -1);
+        if (parts.length != 4 || !parts[0].matches("[a-z0-9]+(?:-[a-z0-9]+)*")
+                || !parts[1].matches("[0-9]{1,18}")) return;
+        String action = String.join(":", parts[0], parts[1], parts[2]);
+        if (!MessageDigest.isEqual(signature(action, sender).getBytes(StandardCharsets.UTF_8),
+                parts[3].getBytes(StandardCharsets.UTF_8))) return;
+
+        var kind = Kind.valueOf(parts[2]);
+        Company company = platform.company(parts[0], true);
+        long id = Long.parseLong(parts[1]);
+        appointment(company, id)
+                .filter(appointment -> sender.equals(internationalNumber(appointment.phone())))
+                .flatMap(appointment -> switch (kind) {
+                    case CONFIRM, RESCHEDULE, CANCEL ->
+                            Optional.of(BookingCalendar.manage(company, id, appointment.email(), kind));
+                    case GOOGLE, MICROSOFT, CALENDAR ->
+                            BookingCalendar.links(company, id, appointment.email(), appointment.start(), appointment.end())
+                                    .stream().filter(link -> link.kind() == kind).findFirst();
+                })
+                .ifPresent(link -> sendLink(sender, link));
+    }
+
+    private void sendLink(String recipient, Action link) {
+        post(Map.of("messaging_product", "whatsapp", "to", recipient, "type", "text",
+                "text", Map.of("preview_url", false, "body", link.label() + "\n" + link.url())));
+    }
+
+    private Optional<Appointment> appointment(Company company, long id) {
+        return tenants.database(company.database()).jdbc().sql("""
+                SELECT c.name AS customer, c.email, c.phone, e.name AS employee, a.starts, a.ends
+                FROM appointment a
+                JOIN customer c ON c.id = a.customer_id
+                JOIN employee e ON e.id = a.employee_id
+                WHERE a.id = ?
+                """).param(id).query((rs, row) -> new Appointment(
+                        rs.getString("customer"), rs.getString("email"), rs.getString("phone"),
+                        rs.getString("employee"), rs.getObject("starts", LocalDateTime.class).toInstant(ZoneOffset.UTC),
+                        rs.getObject("ends", LocalDateTime.class).toInstant(ZoneOffset.UTC))).optional();
+    }
+
+    private String signature(String action, String phone) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
+            byte[] bytes = mac.doFinal(("citaflow:booking-button:" + action + ":" + phone)
+                    .getBytes(StandardCharsets.UTF_8));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("Could not sign WhatsApp button", failure);
+        }
+    }
+
+    private void post(Map<String, Object> payload) {
+        try {
+            var request = HttpRequest.newBuilder(messagesUri).timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
+            var response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                LOG.warn("Meta rejected a WhatsApp booking notification: HTTP {}", response.statusCode());
+            }
+        } catch (IOException failure) {
+            LOG.warn("Could not send WhatsApp booking notification: {}", failure.getClass().getSimpleName());
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String internationalNumber(String phone) {
+        if (phone == null) return "";
+        String number = phone.startsWith("+") ? phone.substring(1) : phone;
+        return number.matches("[1-9][0-9]{6,14}") ? number : "";
+    }
+
+    private void enqueue(Runnable task) {
+        try {
+            delivery.execute(() -> {
+                try {
+                    task.run();
+                } catch (RuntimeException failure) {
+                    LOG.warn("Could not process WhatsApp booking notification: {}", failure.getClass().getSimpleName());
+                }
+            });
+        } catch (RejectedExecutionException failure) {
+            LOG.warn("WhatsApp booking notification queue is unavailable");
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        delivery.shutdown();
+        try {
+            if (!delivery.awaitTermination(10, TimeUnit.SECONDS)) delivery.shutdownNow();
+        } catch (InterruptedException failure) {
+            delivery.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private record Appointment(String customer, String email, String phone, String employee, Instant start, Instant end) {}
+}
