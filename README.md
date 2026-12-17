@@ -91,7 +91,7 @@ una reserva en el portal, marca WhatsApp y verifica la recepción de ambos aviso
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.
 
 1. Ejecuta `POST /api/v1/auth/login` con `email`, `password` y `role`. Usa `SUPER_ADMIN` para el administrador global. Para `COMPANY_ADMIN` o `EMPLOYEE`, agrega `company` con el slug.
-2. Copia `accessToken` de la respuesta y pégalo en **Authorize → bearerAuth**. El token dura 15 minutos.
+2. Copia `accessToken` de la respuesta y pégalo en **Authorize → bearerAuth**. El JWT vence 24 horas después de iniciar sesión, o antes si se cierra la sesión.
 3. Ejecuta `GET /api/v1/me` para confirmar el acceso y luego prueba las operaciones permitidas.
 
 ### Crear usuarios y habilitar Master Barber existente

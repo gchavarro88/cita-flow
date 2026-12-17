@@ -8,6 +8,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 
@@ -38,9 +40,15 @@ class LocalTokenConfiguration {
         }
 
         @Bean
-        JwtDecoder jwtDecoder(SecretKeySpec key) {
+        JwtDecoder jwtDecoder(SecretKeySpec key, BrowserSessions sessions) {
             var decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
-            decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(ISSUER));
+            var issuer = JwtValidators.createDefaultWithIssuer(ISSUER);
+            decoder.setJwtValidator(token -> {
+                var validation = issuer.validate(token);
+                String sessionId = token.getClaimAsString("sid");
+                if (validation.hasErrors() || sessionId == null || sessions.isActive(sessionId)) return validation;
+                return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Session ended", null));
+            });
             return decoder;
         }
     }
