@@ -99,7 +99,12 @@ class AppointmentEmails {
                 .optional().filter(recipient -> recipient.email() != null && !recipient.email().isBlank())
                 .ifPresent(recipient -> {
                     var template = AppointmentEmailTemplates.resolve(jdbc, event);
-                    Email message = message(company, id, recipient, start, end, template, event, false);
+                    Email email = message(company, id, recipient, start, end, template, event, false);
+                    String reviewUrl = event == Event.COMPLETED
+                            ? AppointmentReviews.invite(jdbc, company, id, recipient.email()) : null;
+                    Email message = reviewUrl == null ? email : new Email(email.recipient(), email.subject(),
+                            email.text() + "\n\nCuéntanos cómo estuvo tu cita.", email.images(),
+                            reviewUrl, "Calificar mi cita").withCompany(company);
                     TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
@@ -316,7 +321,7 @@ class AppointmentEmails {
             related.addBodyPart(image);
         }
         var plain = new MimeBodyPart();
-        plain.setText((email.setupUrl() == null ? email.text() : email.text() + "\nAbre CitaFlow: " + email.setupUrl())
+        plain.setText((email.setupUrl() == null ? email.text() : email.text() + "\n" + email.actionLabel() + ": " + email.setupUrl())
                 + email.actions().stream().map(action -> "\n" + action.label() + ": " + action.url()).reduce("", String::concat)
                 + (email.calendar() == null ? "" : "\nPara iPhone y otros calendarios, abre el archivo cita.ics adjunto.")
                 + EmailLayout.plainContact(companyName, companyProfile)

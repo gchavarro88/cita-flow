@@ -1,0 +1,124 @@
+--- /dev/null
++++ b/src/socialProfiles.js
+@@ -0,0 +1,17 @@
++export const socialProfiles = [
++  { field: 'instagramUrl', icon: 'instagram', label: 'Instagram', domain: 'instagram.com', example: 'https://www.instagram.com/perfil/' },
++  { field: 'facebookUrl', icon: 'facebook', label: 'Facebook', domain: 'facebook.com', example: 'https://www.facebook.com/perfil' },
++  { field: 'tiktokUrl', icon: 'tiktok', label: 'TikTok', domain: 'tiktok.com', example: 'https://www.tiktok.com/@perfil' },
++]
++
++export function isSocialProfileUrl(value, domain) {
++  if (!value || !/^https:\/\//i.test(value)) return false
++  try {
++    const url = new URL(value)
++    return url.protocol === 'https:' && !url.username && !url.password && !url.port
++      && (url.hostname === domain || url.hostname.endsWith('.' + domain))
++      && url.pathname.replaceAll('/', '').trim() !== ''
++  } catch {
++    return false
++  }
++}
+--- a/src/CompanyProfile.jsx
++++ b/src/CompanyProfile.jsx
+@@ -5,6 +5,7 @@
+ import ButtonIcon from './ButtonIcon'
+ import { emailPattern, phoneValue } from './contactValidation'
+ import { useToast } from './Toast'
++import { isSocialProfileUrl, socialProfiles } from './socialProfiles'
+ 
+ export async function imageData(file) {
+   if (!file?.name) return null
+@@ -35,7 +36,15 @@
+     </section>
+     <OperationForm key={JSON.stringify(profile)} title="Identidad y contacto" onExpired={onExpired}
+       success="Configuración guardada." onSuccess={reload} submit={async (fields, signal) => {
+-        await api.saveCompanyProfile(session, { email: fields.get('email').trim() || null, phone: phoneValue(fields),
++        const links = {}
++        for (const { field, domain, label } of socialProfiles) {
++          const value = fields.get(field).trim()
++          if (value && !isSocialProfileUrl(value, domain)) {
++            throw new Error(`Ingresa un enlace HTTPS válido de ${label}.`)
++          }
++          links[field] = value
++        }
++        await api.saveCompanyProfile(session, { ...links, email: fields.get('email').trim() || null, phone: phoneValue(fields),
+           address: fields.get('address').trim() || null, logo: await imageData(fields.get('logo')),
+           removeLogo: fields.has('removeLogo') }, signal)
+       }}>
+@@ -45,6 +54,11 @@
+       <label>Correo de contacto<input name="email" type="email" pattern={emailPattern} maxLength={254} defaultValue={profile.email ?? ''} /></label>
+       <PhoneField label="Teléfono de contacto" defaultValue={profile.phone} />
+       <label>Dirección<input name="address" maxLength={255} defaultValue={profile.address ?? ''} /></label>
++      {socialProfiles.map(({ field, label, example }) => (
++        <label key={field}>Perfil de {label}
++          <input name={field} type="url" maxLength={2048} placeholder={example} defaultValue={profile[field] ?? ''} />
++        </label>
++      ))}
+       <p>Estos datos se mostrarán en el portal público de reservas de tu empresa.</p>
+     </OperationForm>
+   </>
+--- a/src/ReservationPortal.jsx
++++ b/src/ReservationPortal.jsx
+@@ -7,10 +7,12 @@
+ import { api } from './api'
+ import { matchesSearch } from './search'
+ import { dateInZone, showDate, timeInZone } from './dates'
++import { isSocialProfileUrl, socialProfiles } from './socialProfiles'
+ 
+ const steps = ['Servicio', 'Profesional', 'Fecha y hora', 'Tus datos', 'Confirmación']
+ 
+ export default function ReservationPortal({ slug, catalog, error, logo, themeButton, onRetry, onManage, onLogin }) {
++  const socialLinks = socialProfiles.filter(({ field, domain }) => isSocialProfileUrl(catalog?.profile?.[field], domain))
+   return <main className="reservation-portal">
+     <header className="portal-header">
+       <a href="./" aria-label="Inicio de CitaFlow"><img src={logo} alt="CitaFlow" /></a>
+@@ -26,6 +28,14 @@
+       <h1>{catalog?.companyName || slug.replaceAll('-', ' ')}</h1>
+       <p>Un momento para ti. Reserva en pocos pasos.</p>
+       {catalog?.profile && <div className="public-contact">{catalog.profile.address && <span>{catalog.profile.address} <a className="contact-button" href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(catalog.profile.address)} target="_blank" rel="noreferrer"><ButtonIcon name="location" />Google Maps</a></span>}{catalog.profile.phone && <span>{catalog.profile.phone} <a className="contact-button" href={"https://wa.me/" + catalog.profile.phone.replace(/\D/g, "")} target="_blank" rel="noreferrer"><ButtonIcon name="whatsapp" />WhatsApp</a></span>}{catalog.profile.email && <span><ButtonIcon name="mail" /> {catalog.profile.email}</span>}</div>}
++      {socialLinks.length > 0 && <div className="public-social-links" role="group" aria-label="Redes sociales">
++        {socialLinks.map(({ field, icon, label }) => (
++          <a key={field} className="contact-button" href={catalog.profile[field]}
++            target="_blank" rel="noopener noreferrer" aria-label={`${label} (abre en una pestaña nueva)`}>
++            <ButtonIcon name={icon} />{label}
++          </a>
++        ))}
++      </div>}
+     </section>
+     {error ? <section className="panel" role="alert"><p className="error">{error}</p><button title="Reintentar la carga del catálogo" onClick={onRetry}><ButtonIcon name="refresh" />Reintentar</button></section>
+       : catalog ? <ReservationSteps slug={slug} catalog={catalog} onManage={onManage} />
+--- a/src/ButtonIcon.jsx
++++ b/src/ButtonIcon.jsx
+@@ -1,6 +1,9 @@
+ import React from 'react'
+ 
+ const shapes = {
++  instagram: 'M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm1.5-5.5h.01',
++  facebook: 'M14 22v-9h3l.5-3H14V8c0-1 .4-2 2-2h2V3h-3c-3 0-5 2-5 5v2H7v3h3v9',
++  tiktok: 'M14 3h3c.3 2.4 1.6 3.8 4 4.3v3a8 8 0 0 1-4-1.4v6.6a6 6 0 1 1-6-6h1v3h-1a3 3 0 1 0 3 3z',
+   location: 'M12 22s7-8 7-14a7 7 0 0 0-14 0c0 6 7 14 7 14zM12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+   whatsapp: 'M3 21l1.5-5A9 9 0 1 1 8 20zM9 8c-1 0-2 2 0 5s5 4 6 2l-2-2-1 1-3-3 1-1z',
+   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+@@ -40,8 +43,9 @@
+ }
+ 
+ export default function ButtonIcon({ name }) {
++  const filled = name === 'facebook' || name === 'tiktok'
+   return <svg className="button-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+-    fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
++    fill={filled ? 'currentColor' : 'none'} stroke={filled ? 'none' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+     <path d={shapes[name]} />
+   </svg>
+ }
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -682,6 +682,9 @@
+ .public-contact > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+ .contact-button { display: inline-flex; gap: .4rem; align-items: center; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--accent); text-decoration: none; }
+ 
++.public-social-links { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
++.public-social-links .contact-button:hover { background: var(--surface-hover, transparent); text-decoration: underline; }
++
+ .email-preview-card .email-preview-logos { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+ .email-preview-card .email-preview-logos img { max-width:52%; width:148px; height:auto; opacity:1; object-fit:contain; }
+ .email-preview-card .email-preview-logos .email-preview-company-logo { width:110px; max-width:42%; max-height:72px; }

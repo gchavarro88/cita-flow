@@ -27,8 +27,9 @@ class SecurityConfiguration {
                             .requestMatchers(HttpMethod.POST, WhatsAppWebhookController.PATH).permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
                                     "/api/v1/public/*/availability", "/api/v1/public/*/professionals",
-                                    "/api/v1/public/*/slots").permitAll()
+                                    "/api/v1/public/*/slots", "/api/v1/public/*/reviews").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/public/*/appointments",
+                                    "/api/v1/public/*/reviews", "/api/v1/public/*/reviews/invitation",
                                     "/api/v1/public/*/appointments/manage",
                                     "/api/v1/public/*/appointments/*/manage", "/api/v1/public/*/appointments/*/slots").permitAll()
                             .anyRequest().authenticated();
