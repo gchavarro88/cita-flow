@@ -1,0 +1,20 @@
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -696,7 +696,7 @@
+ .public-contact { display: grid; gap: .75rem; }
+ .public-contact > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+ .contact-button { display: inline-flex; gap: .4rem; align-items: center; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--accent); text-decoration: none; }
+-:root:not([data-theme="dark"]) .reservation-portal .contact-button { border-color: #52745e; }
++:root:not([data-theme="dark"]) .reservation-portal :is(.contact-button, .public-social-panel) { border-color: #52745e; }
+ 
+ .public-social-panel {
+   display: grid;
+@@ -705,7 +705,7 @@
+   padding: .65rem .75rem;
+   border: 1px solid var(--border);
+   border-radius: .65rem;
+-  background: var(--inset);
++  background: transparent;
+ }
+ .public-social-panel strong { font-size: .9rem; }
+ .public-social-links { display: flex; flex-wrap: wrap; gap: .5rem; }

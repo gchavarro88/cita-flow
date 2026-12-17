@@ -1,0 +1,87 @@
+--- a/src/ReservationPortal.jsx
++++ b/src/ReservationPortal.jsx
+@@ -35,21 +35,28 @@
+         {hasContact && <div className="public-contact">
+           {profile.address && <span>{profile.address}
+             <a className="contact-button" href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(profile.address)}
+-              target="_blank" rel="noreferrer"><ButtonIcon name="location" />Google Maps</a>
++              target="_blank" rel="noreferrer" aria-label="Ir a Google Maps (abre en una pestaña nueva)" title="Ir a Google Maps">
++              Ir a <ButtonIcon name="google-maps" />
++            </a>
+           </span>}
+           {profile.phone && <span>{profile.phone}
+             <a className="contact-button" href={'https://wa.me/' + profile.phone.replace(/\D/g, '')}
+-              target="_blank" rel="noreferrer"><ButtonIcon name="whatsapp" />WhatsApp</a>
++              target="_blank" rel="noreferrer" aria-label="Ir a WhatsApp (abre en una pestaña nueva)" title="Ir a WhatsApp">
++              Ir a <ButtonIcon name="whatsapp" />
++            </a>
+           </span>}
+           {profile.email && <span><ButtonIcon name="mail" />{profile.email}</span>}
+         </div>}
+-        {socialLinks.length > 0 && <div className="public-social-links" role="group" aria-label="Redes sociales">
+-          {socialLinks.map(({ field, icon, label }) => (
+-            <a key={field} className="contact-button" href={profile[field]}
+-              target="_blank" rel="noopener noreferrer" aria-label={`${label} (abre en una pestaña nueva)`}>
+-              <ButtonIcon name={icon} />{label}
+-            </a>
+-          ))}
++        {socialLinks.length > 0 && <div className="public-social-panel" role="group" aria-label="Visítanos en nuestras redes">
++          <strong>Visítanos en nuestras redes:</strong>
++          <div className="public-social-links">
++            {socialLinks.map(({ field, icon, label }) => (
++              <a key={field} className="contact-button" href={profile[field]}
++                target="_blank" rel="noopener noreferrer" title={label} aria-label={`${label} (abre en una pestaña nueva)`}>
++                <ButtonIcon name={icon} />
++              </a>
++            ))}
++          </div>
+         </div>}
+       </div>}
+     </section>
+--- a/src/ButtonIcon.jsx
++++ b/src/ButtonIcon.jsx
+@@ -43,6 +43,15 @@
+ }
+ 
+ export default function ButtonIcon({ name }) {
++  if (name === 'google-maps') {
++    return <svg className="button-icon" aria-hidden="true" focusable="false" viewBox="0 0 256 367">
++      <path fill="#34a853" d="M70.585 271.865a371 371 0 0 1 28.911 42.642c7.374 13.982 10.448 23.463 15.837 40.31c3.305 9.308 6.292 12.086 12.714 12.086c6.998 0 10.173-4.726 12.626-12.035c5.094-15.91 9.091-28.052 15.397-39.525c12.374-22.15 27.75-41.833 42.858-60.75c4.09-5.354 30.534-36.545 42.439-61.156c0 0 14.632-27.035 14.632-64.792c0-35.318-14.43-59.813-14.43-59.813l-41.545 11.126l-25.23 66.451l-6.242 9.163l-1.248 1.66l-1.66 2.078l-2.914 3.319l-4.164 4.163l-22.467 18.304l-56.17 32.432z" />
++      <path fill="#fbbc04" d="M12.612 188.892c13.709 31.313 40.145 58.839 58.031 82.995l95.001-112.534s-13.384 17.504-37.662 17.504c-27.043 0-48.89-21.595-48.89-48.825c0-18.673 11.234-31.501 11.234-31.501l-64.489 17.28z" />
++      <path fill="#4285f4" d="M166.705 5.787c31.552 10.173 58.558 31.53 74.893 63.023l-75.925 90.478s11.234-13.06 11.234-31.617c0-27.864-23.463-48.68-48.81-48.68c-23.969 0-37.735 17.475-37.735 17.475v-57z" />
++      <path fill="#1a73e8" d="M30.015 45.765C48.86 23.218 82.02 0 127.736 0c22.18 0 38.89 5.823 38.89 5.823L90.29 96.516H36.205z" />
++      <path fill="#ea4335" d="M12.612 188.892S0 164.194 0 128.414c0-33.817 13.146-63.377 30.015-82.649l60.318 50.759z" />
++    </svg>
++  }
+   const filled = name === 'facebook' || name === 'tiktok'
+   return <svg className="button-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"
+     fill={filled ? 'currentColor' : 'none'} stroke={filled ? 'none' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -698,8 +698,24 @@
+ .contact-button { display: inline-flex; gap: .4rem; align-items: center; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--accent); text-decoration: none; }
+ :root:not([data-theme="dark"]) .reservation-portal .contact-button { border-color: #52745e; }
+ 
+-.public-social-links { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+-.public-social-links .contact-button:hover { background: var(--surface-hover, transparent); text-decoration: underline; }
++.public-social-panel {
++  display: grid;
++  gap: .5rem;
++  margin-top: .75rem;
++  padding: .65rem .75rem;
++  border: 1px solid var(--border);
++  border-radius: .65rem;
++  background: var(--inset);
++}
++.public-social-panel strong { font-size: .9rem; }
++.public-social-links { display: flex; flex-wrap: wrap; gap: .5rem; }
++.public-social-links .contact-button {
++  justify-content: center;
++  min-width: 2.75rem;
++  min-height: 2.75rem;
++  padding: .5rem;
++}
++.public-social-links .contact-button:hover { background: var(--tint); }
+ 
+ .email-preview-card .email-preview-logos { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+ .email-preview-card .email-preview-logos img { max-width:52%; width:148px; height:auto; opacity:1; object-fit:contain; }

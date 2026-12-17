@@ -386,6 +386,7 @@ class BookingService {
                 default -> null;
             };
             if (event != null) {
+                if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, appointment.customerId(), appointment.employeeId(), start, end, event);
             }
             return new Appointment(id, appointment.customerId(), appointment.employeeId(), appointment.serviceId(),
@@ -485,6 +486,7 @@ class BookingService {
                 default -> null;
             };
             if (event != null) {
+                if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, customer, nextEmployee, input.start(), end, event);
             }
             return new Appointment(id, customer, nextEmployee, input.serviceId(), input.start(), end, price, next);

@@ -2,7 +2,12 @@ package com.evolthia.citaflow;
 
 import com.evolthia.citaflow.BookingService.*;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -32,8 +37,30 @@ class BookingController {
     PublicCatalog services(@PathVariable String slug) {
         var company = platform.company(slug, true);
         var services = catalog.services(company.database());
+        var jdbc = registry.database(company.database()).jdbc();
         return new PublicCatalog(company.name(), company.currency(), company.zone(), services,
-                CompanyProfile.get(registry.database(company.database()).jdbc()));
+                CompanyProfile.get(jdbc), AppointmentReviews.summary(jdbc));
+    }
+
+    @GetMapping("/public/{slug}/reviews")
+    AppointmentReviews.Page reviews(@PathVariable String slug, @RequestParam(defaultValue = "0") int page) {
+        if (page < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var company = platform.company(slug, true);
+        return AppointmentReviews.list(registry.database(company.database()).jdbc(), company, page);
+    }
+
+    @PostMapping("/public/{slug}/reviews/invitation")
+    AppointmentReviews.Invitation reviewInvitation(@PathVariable String slug, @Valid @RequestBody ReviewToken request) {
+        var company = platform.company(slug, true);
+        return AppointmentReviews.invitation(registry.database(company.database()).jdbc(), company, request.token());
+    }
+
+    @PostMapping("/public/{slug}/reviews")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void publishReview(@PathVariable String slug, @Valid @RequestBody ReviewSubmission request) {
+        var company = platform.company(slug, true);
+        AppointmentReviews.publish(registry.database(company.database()).jdbc(), request.token(),
+                request.rating(), request.comment());
     }
 
     @GetMapping("/public/{slug}/availability")
@@ -170,7 +197,13 @@ class BookingController {
         return booking.manage(registry.database(company.database()), company, id, access, request);
     }
 
-    record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services, CompanyProfile.View profile) {}
+    record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services,
+                         CompanyProfile.View profile, AppointmentReviews.Summary reviewSummary) {}
+
+    record ReviewToken(@NotBlank @Pattern(regexp = AppointmentReviews.TOKEN_PATTERN) String token) {}
+
+    record ReviewSubmission(@NotBlank @Pattern(regexp = AppointmentReviews.TOKEN_PATTERN) String token,
+                            @NotNull @Min(1) @Max(5) Integer rating, @Size(max = 1000) String comment) {}
 
     record StatusChange(@NotNull State state) {}
 

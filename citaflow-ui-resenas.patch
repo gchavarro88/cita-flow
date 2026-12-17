@@ -1,0 +1,259 @@
+--- a/src/api.js
++++ b/src/api.js
+@@ -119,6 +119,9 @@
+   slots: (slug, serviceId, employeeId, date, signal) =>
+     publicRequest(slug, 'slots?' + new URLSearchParams({ serviceId, employeeId, date }), { signal }),
+   catalog: (slug, signal) => publicRequest(slug, 'services', { signal }),
++  publicReviews: (slug, page, signal) => publicRequest(slug, 'reviews?' + new URLSearchParams({ page }), { signal }),
++  reviewInvitation: (slug, token, signal) => publicRequest(slug, 'reviews/invitation', { body: { token }, signal }),
++  publishReview: (slug, body, signal) => publicRequest(slug, 'reviews', { body, signal }),
+   availability: (slug, serviceId, start, signal) =>
+     publicRequest(slug, 'availability?' + new URLSearchParams({ serviceId, start }), { signal }),
+   book: (slug, body, signal) => publicRequest(slug, 'appointments', { body, signal }),
+--- a/src/main.jsx
++++ b/src/main.jsx
+@@ -11,6 +11,7 @@
+ import ThemeButton from './ThemeButton'
+ import { appointmentStates } from './appointmentStates'
+ import ReservationPortal from './ReservationPortal'
++import ReviewsPage, { parseReviewRoute } from './ReviewsPage'
+ import Workspace, { workspacePages } from './Workspace'
+ import { showDate, dateInZone } from './dates'
+ import logo from './assets/citaflow-logo.png'
+@@ -39,6 +40,17 @@
+   const superAdmin = location.pathname.replace(/\/$/, '') === '/superadmin'
+   const [view, setView] = useState(() => superAdmin ? 'login' : detailsFromUrl() ? 'manage' : 'book')
+   const [manageDetails, setManageDetails] = useState(detailsFromUrl)
++  const [reviewRoute, setReviewRoute] = useState(parseReviewRoute)
++
++  useEffect(() => {
++    const update = () => setReviewRoute(parseReviewRoute())
++    window.addEventListener('hashchange', update)
++    window.addEventListener('popstate', update)
++    return () => {
++      window.removeEventListener('hashchange', update)
++      window.removeEventListener('popstate', update)
++    }
++  }, [])
+   const [catalog, setCatalog] = useState(null)
+   const [error, setError] = useState('')
+   const [retry, setRetry] = useState(0)
+@@ -136,6 +148,11 @@
+     setSlug(next)
+     if (!next) setError('Ingresa el identificador de tu compañía.')
+     setRetry((value) => value + 1)
++  }
++
++  if (!superAdmin && reviewRoute && slug && slug.length <= 48 && companyPattern.test(slug)) {
++    return <ReviewsPage key={slug + ':' + reviewRoute.token} slug={slug} token={reviewRoute.token}
++      logo={logo} themeButton={<ThemeButton />} />
+   }
+ 
+   if (view !== 'login' && view !== 'manage' && !catalog) {
+--- a/src/ReservationPortal.jsx
++++ b/src/ReservationPortal.jsx
+@@ -8,6 +8,7 @@
+ import { matchesSearch } from './search'
+ import { dateInZone, showDate, timeInZone } from './dates'
+ import { isSocialProfileUrl, socialProfiles } from './socialProfiles'
++import { ReviewSummary } from './ReviewsPage'
+ 
+ const steps = ['Servicio', 'Profesional', 'Fecha y hora', 'Tus datos', 'Confirmación']
+ 
+@@ -30,6 +31,7 @@
+         <small>RESERVAS ONLINE</small>
+         <h1>{catalog?.companyName || slug.replaceAll('-', ' ')}</h1>
+         <p>Un momento para ti. Reserva en pocos pasos.</p>
++        {catalog?.reviewSummary && <ReviewSummary slug={slug} summary={catalog.reviewSummary} />}
+       </div>
+       {(hasContact || socialLinks.length > 0) && <div className="portal-company-contact">
+         {hasContact && <div className="public-contact">
+--- /dev/null
++++ b/src/ReviewsPage.jsx
+@@ -0,0 +1,159 @@
++import React, { useEffect, useRef, useState } from 'react'
++import { api } from './api'
++
++const number = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 })
++const date = new Intl.DateTimeFormat('es-CO', { dateStyle: 'long', timeZone: 'UTC' })
++const ratings = [1, 2, 3, 4, 5]
++
++function reservationLink(slug) {
++  return '?' + new URLSearchParams({ company: slug })
++}
++
++export function parseReviewRoute() {
++  const hash = new URLSearchParams(location.hash.slice(1))
++  if (hash.has('review')) return { token: hash.get('review') }
++  return hash.has('reviews') ? { token: null } : null
++}
++
++function Stars({ value }) {
++  return <span className="review-stars" role="img" aria-label={number.format(value) + ' de 5 estrellas'}>
++    {ratings.map(rating => <span key={rating} aria-hidden="true">
++      ☆<span className="review-star-fill" style={{ width: Math.min(1, Math.max(0, value - rating + 1)) * 100 + '%' }}>★</span>
++    </span>)}
++  </span>
++}
++
++export function ReviewSummary({ slug, summary }) {
++  return <div className="reservation-review-summary">
++    <Stars value={summary.average ?? 0} />
++    <small>{summary.total > 0
++      ? number.format(summary.average) + ' de 5 · ' + summary.total + (summary.total === 1 ? ' reseña' : ' reseñas')
++      : 'Aún no hay reseñas'}</small>
++    <a className="contact-button" href={reservationLink(slug) + '#reviews'}>Ver reviews</a>
++  </div>
++}
++
++export default function ReviewsPage({ slug, token, logo, themeButton }) {
++  return <main className="reservation-portal reviews-page">
++    <header className="portal-header">
++      <a href={reservationLink(slug)} aria-label="Volver a reservas"><img src={logo} alt="CitaFlow" /></a>
++      <div className="portal-actions">{themeButton}<a className="contact-button" href={reservationLink(slug)}>Volver a reservas</a></div>
++    </header>
++    {token === null ? <PublicReviews slug={slug} /> : <ReviewForm slug={slug} token={token} />}
++  </main>
++}
++
++function PublicReviews({ slug }) {
++  const [page, setPage] = useState(0)
++  const [result, setResult] = useState(null)
++  const [error, setError] = useState('')
++  const [retry, setRetry] = useState(0)
++
++  useEffect(() => {
++    const controller = new AbortController()
++    api.publicReviews(slug, page, controller.signal)
++      .then(data => { if (!controller.signal.aborted) setResult(data) })
++      .catch(failure => { if (!controller.signal.aborted) setError(failure.message) })
++    return () => controller.abort()
++  }, [slug, page, retry])
++
++  function go(next) {
++    setResult(null)
++    setError('')
++    setPage(next)
++  }
++
++  return <section className="review-list" aria-labelledby="reviews-heading">
++    <h1 id="reviews-heading">{result ? 'Reseñas de ' + result.companyName : 'Reseñas'}</h1>
++    {error && <div className="panel" role="alert">
++      <p>{error}</p><button onClick={() => { setError(''); setRetry(value => value + 1) }}>Reintentar</button>
++    </div>}
++    {!error && !result && <p role="status">Cargando reseñas…</p>}
++    {result?.reviews.length === 0 && <p>Todavía no hay reseñas.</p>}
++    {result?.reviews.map(review => <article className="panel review-entry" key={review.id}>
++      <Stars value={review.rating} />
++      <h2>{review.service}</h2>
++      <p>{review.professional} · {date.format(new Date(review.day))}</p>
++      {review.comment && <p className="review-comment">{review.comment}</p>}
++    </article>)}
++    {(page > 0 || result?.hasMore) && <div className="portal-actions" aria-label="Paginación de reseñas">
++      <button disabled={page === 0} onClick={() => go(page - 1)}>Anteriores</button>
++      <button disabled={!result?.hasMore} onClick={() => go(page + 1)}>Siguientes</button>
++    </div>}
++  </section>
++}
++
++function ReviewForm({ slug, token }) {
++  const [appointment, setAppointment] = useState(null)
++  const [rating, setRating] = useState(0)
++  const [error, setError] = useState('')
++  const [busy, setBusy] = useState(false)
++  const [submitted, setSubmitted] = useState(false)
++  const sending = useRef(null)
++
++  useEffect(() => {
++    const controller = new AbortController()
++    api.reviewInvitation(slug, token, controller.signal)
++      .then(data => { if (!controller.signal.aborted) setAppointment(data) })
++      .catch(failure => {
++        if (!controller.signal.aborted) setError([400, 404].includes(failure.status)
++          ? 'El enlace de la reseña es inválido o ha vencido.' : failure.message)
++      })
++    return () => {
++      controller.abort()
++      sending.current?.abort()
++    }
++  }, [slug, token])
++
++  async function submit(event) {
++    event.preventDefault()
++    if (!rating || sending.current) return
++    const fields = new FormData(event.currentTarget)
++    const controller = new AbortController()
++    sending.current = controller
++    setBusy(true)
++    setError('')
++    try {
++      await api.publishReview(slug, { token, rating, comment: fields.get('comment') }, controller.signal)
++      if (!controller.signal.aborted) setSubmitted(true)
++    } catch (failure) {
++      if (!controller.signal.aborted) setError(failure.status === 409
++        ? 'Esta reseña ya existe o su enlace dejó de estar disponible.' : failure.message)
++    } finally {
++      sending.current = null
++      if (!controller.signal.aborted) setBusy(false)
++    }
++  }
++
++  return <section className="panel review-entry">
++    <h1>¿Cómo estuvo tu cita?</h1>
++    {error && <p className="error" role="alert">{error}</p>}
++    {!appointment && !error && <p role="status">Cargando tu cita…</p>}
++    {appointment && <>
++      <dl className="review-details">
++        <div><dt>Empresa</dt><dd>{appointment.companyName}</dd></div>
++        <div><dt>Servicio</dt><dd>{appointment.service}</dd></div>
++        <div><dt>Profesional</dt><dd>{appointment.professional}</dd></div>
++        <div><dt>Día</dt><dd>{date.format(new Date(appointment.day))}</dd></div>
++      </dl>
++      {submitted ? <p role="status">Gracias. Tu reseña se publicó.</p>
++        : appointment.submitted ? <p>Ya tienes una reseña publicada para este servicio.</p>
++        : <form onSubmit={submit}>
++          <fieldset disabled={busy}>
++            <legend>Califica tu experiencia</legend>
++            <div className="review-rating">
++              {ratings.map(value => <label key={value} className={rating >= value ? 'selected' : ''}>
++                <input type="radio" name="rating" value={value} checked={rating === value}
++                  onChange={() => setRating(value)} aria-label={value + (value === 1 ? ' estrella' : ' estrellas')} required />
++                <span aria-hidden="true">{rating >= value ? '★' : '☆'}</span>
++              </label>)}
++            </div>
++            <label>Comentario (opcional)<textarea name="comment" rows={4} maxLength={1000} /></label>
++            <p>Tu calificación y comentario se mostrarán en el portal de reservas. Evita incluir datos personales.</p>
++            <div><button className="primary" type="submit" disabled={busy || !rating}>{busy ? 'Publicando…' : 'Publicar reseña'}</button></div>
++          </fieldset>
++        </form>}
++      {(submitted || appointment.submitted) && <a className="contact-button" href={reservationLink(slug) + '#reviews'}>Ver reviews</a>}
++    </>}
++  </section>
++}
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -733,3 +733,24 @@
+ .email-preview-contact { margin-top:1.5rem; padding:1rem; border:1px solid #e1efe7; border-radius:10px; background:#f2faf5; color:#213d30; overflow-wrap:anywhere; }
+ .email-preview-contact p { margin:5px 0; font-size:14px; color:#213d30; }
+ .email-preview-contact a { display:inline; background:transparent; padding:0; color:#14633e; font-weight:bold; text-decoration:underline; }
++
++.reservation-review-summary { display: grid; gap: .35rem; justify-items: start; margin-top: .75rem; }
++.review-stars { display: inline-flex; gap: .13em; font-size: 1.3rem; line-height: 1; color: #a16000; }
++.review-stars > span { position: relative; }
++.review-star-fill { position: absolute; inset: 0 auto 0 0; overflow: hidden; }
++[data-theme="dark"] .review-stars,
++[data-theme="dark"] .review-rating label.selected { color: #ffd36b; }
++.reviews-page .portal-header { margin-bottom: 1rem; }
++.review-list { display: grid; gap: 1rem; }
++.review-list h1, .review-entry h1 { margin-top: 0; }
++.review-entry h2 { margin: .55rem 0 .25rem; }
++.review-entry p { margin: .4rem 0; overflow-wrap: anywhere; }
++.review-comment { white-space: pre-wrap; }
++.review-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: .65rem; }
++.review-details dt { font-weight: 650; }
++.review-details dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
++.review-rating { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
++.review-rating label { position: relative; display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border: 1px solid var(--border); border-radius: .5rem; font-size: 1.55rem; cursor: pointer; }
++.review-rating label.selected { color: #a16000; border-color: currentColor; }
++.review-rating input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
++.review-rating label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -1,0 +1,84 @@
+--- a/src/ReservationPortal.jsx
++++ b/src/ReservationPortal.jsx
+@@ -12,7 +12,9 @@
+ const steps = ['Servicio', 'Profesional', 'Fecha y hora', 'Tus datos', 'Confirmación']
+ 
+ export default function ReservationPortal({ slug, catalog, error, logo, themeButton, onRetry, onManage, onLogin }) {
+-  const socialLinks = socialProfiles.filter(({ field, domain }) => isSocialProfileUrl(catalog?.profile?.[field], domain))
++  const profile = catalog?.profile
++  const socialLinks = socialProfiles.filter(({ field, domain }) => isSocialProfileUrl(profile?.[field], domain))
++  const hasContact = Boolean(profile?.address || profile?.phone || profile?.email)
+   return <main className="reservation-portal">
+     <header className="portal-header">
+       <a href="./" aria-label="Inicio de CitaFlow"><img src={logo} alt="CitaFlow" /></a>
+@@ -22,19 +24,33 @@
+         <button title="Consultar, reprogramar o cancelar una cita" type="button" onClick={() => onManage()}><ButtonIcon name="edit" />Gestionar cita</button>
+       </div>
+     </header>
+-    <section className="hero">
+-      {catalog?.profile?.logoUrl && <img className="public-company-logo" src={catalog.profile.logoUrl} alt="Logo de la empresa" />}
+-      <small>RESERVAS ONLINE</small>
+-      <h1>{catalog?.companyName || slug.replaceAll('-', ' ')}</h1>
+-      <p>Un momento para ti. Reserva en pocos pasos.</p>
+-      {catalog?.profile && <div className="public-contact">{catalog.profile.address && <span>{catalog.profile.address} <a className="contact-button" href={"https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(catalog.profile.address)} target="_blank" rel="noreferrer"><ButtonIcon name="location" />Google Maps</a></span>}{catalog.profile.phone && <span>{catalog.profile.phone} <a className="contact-button" href={"https://wa.me/" + catalog.profile.phone.replace(/\D/g, "")} target="_blank" rel="noreferrer"><ButtonIcon name="whatsapp" />WhatsApp</a></span>}{catalog.profile.email && <span><ButtonIcon name="mail" /> {catalog.profile.email}</span>}</div>}
+-      {socialLinks.length > 0 && <div className="public-social-links" role="group" aria-label="Redes sociales">
+-        {socialLinks.map(({ field, icon, label }) => (
+-          <a key={field} className="contact-button" href={catalog.profile[field]}
+-            target="_blank" rel="noopener noreferrer" aria-label={`${label} (abre en una pestaña nueva)`}>
+-            <ButtonIcon name={icon} />{label}
+-          </a>
+-        ))}
++    <section className="hero portal-company-hero">
++      <div className="portal-company-identity">
++        {profile?.logoUrl && <img className="public-company-logo" src={profile.logoUrl} alt="Logo de la empresa" />}
++        <small>RESERVAS ONLINE</small>
++        <h1>{catalog?.companyName || slug.replaceAll('-', ' ')}</h1>
++        <p>Un momento para ti. Reserva en pocos pasos.</p>
++      </div>
++      {(hasContact || socialLinks.length > 0) && <div className="portal-company-contact">
++        {hasContact && <div className="public-contact">
++          {profile.address && <span>{profile.address}
++            <a className="contact-button" href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(profile.address)}
++              target="_blank" rel="noreferrer"><ButtonIcon name="location" />Google Maps</a>
++          </span>}
++          {profile.phone && <span>{profile.phone}
++            <a className="contact-button" href={'https://wa.me/' + profile.phone.replace(/\D/g, '')}
++              target="_blank" rel="noreferrer"><ButtonIcon name="whatsapp" />WhatsApp</a>
++          </span>}
++          {profile.email && <span><ButtonIcon name="mail" />{profile.email}</span>}
++        </div>}
++        {socialLinks.length > 0 && <div className="public-social-links" role="group" aria-label="Redes sociales">
++          {socialLinks.map(({ field, icon, label }) => (
++            <a key={field} className="contact-button" href={profile[field]}
++              target="_blank" rel="noopener noreferrer" aria-label={`${label} (abre en una pestaña nueva)`}>
++              <ButtonIcon name={icon} />{label}
++            </a>
++          ))}
++        </div>}
+       </div>}
+     </section>
+     {error ? <section className="panel" role="alert"><p className="error">{error}</p><button title="Reintentar la carga del catálogo" onClick={onRetry}><ButtonIcon name="refresh" />Reintentar</button></section>
+--- a/src/styles.css
++++ b/src/styles.css
+@@ -678,6 +678,21 @@
+   .agenda-toolbar + .table-filters, .service-categories > button + label { margin-top: 1rem; }
+ }
+ 
++.reservation-portal .portal-company-hero {
++  display: grid;
++  gap: 1rem 1.5rem;
++  align-items: center;
++  padding: clamp(1rem, 3vw, 1.5rem);
++}
++.portal-company-identity,
++.portal-company-contact { min-width: 0; overflow-wrap: anywhere; }
++.portal-company-identity .public-company-logo { max-width: 100%; max-height: 84px; margin-bottom: .75rem; }
++.portal-company-identity p { margin: .5rem 0 0; }
++
++@media (min-width: 640px) {
++  .portal-company-hero:has(.portal-company-contact) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
++}
++
+ .public-contact { display: grid; gap: .75rem; }
+ .public-contact > span { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+ .contact-button { display: inline-flex; gap: .4rem; align-items: center; padding: .5rem .7rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--accent); text-decoration: none; }

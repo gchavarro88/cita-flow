@@ -159,7 +159,7 @@ class OperationsController {
     BookingController.PublicCatalog serviceCatalog(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         var company = adminCompany(slug, jwt);
         return new BookingController.PublicCatalog(company.name(), company.currency(), company.zone(),
-                catalog.allServices(company.database()), CompanyProfile.get(registry.database(company.database()).jdbc()));
+                catalog.allServices(company.database()), CompanyProfile.get(registry.database(company.database()).jdbc()), null);
     }
 
     @PutMapping("/services/{id}")
