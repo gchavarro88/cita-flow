@@ -52,6 +52,8 @@ class WhatsAppBookings {
     private final String senderId;
     private final String template;
     private final String language;
+    private final boolean reminderEnabled;
+    private final String reminderTemplate;
     private final byte[] signingKey;
     private final URI messagesUri;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -65,7 +67,9 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_ACCESS_TOKEN:}") String accessToken,
                      @Value("${CITAFLOW_WHATSAPP_BOOKING_TEMPLATE:citaflow_reserva_agendada_v1}") String template,
                      @Value("${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}") String language,
-                     @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret) {
+                     @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret,
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_ENABLED:false}") boolean reminderEnabled,
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate) {
         this.tenants = tenants;
         this.platform = platform;
         this.json = json;
@@ -73,14 +77,38 @@ class WhatsAppBookings {
         this.accessToken = accessToken;
         this.template = template;
         this.language = language;
+        this.reminderTemplate = reminderTemplate;
         this.signingKey = appSecret.getBytes(StandardCharsets.UTF_8);
         this.enabled = enabled && version.matches("v[0-9]+\\.[0-9]+") && senderId.matches("[0-9]+")
                 && !accessToken.isBlank() && !appSecret.isBlank() && !template.isBlank() && !language.isBlank();
         this.messagesUri = this.enabled
                 ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
+        this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank();
         if (enabled && !this.enabled) {
             LOG.warn("WhatsApp booking notifications are disabled because the configuration is incomplete");
         }
+    }
+
+    boolean remindersConfigured() {
+        return reminderEnabled;
+    }
+
+    static String reminderText(String body) {
+        return body.replaceAll("(?U)\\s+", " ").strip();
+    }
+
+    static boolean validReminderBody(String body) {
+        String text = reminderText(body);
+        return !text.isEmpty() && text.codePointCount(0, text.length()) <= 950;
+    }
+
+    boolean sendReminder(String phone, String body) {
+        String recipient = internationalNumber(phone);
+        if (!reminderEnabled || recipient.isEmpty() || !validReminderBody(body)) return false;
+        var parameter = Map.of("type", "text", "text", reminderText(body));
+        return post(Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", reminderTemplate, "language", Map.of("code", language),
+                        "components", List.of(Map.of("type", "body", "parameters", List.of(parameter))))));
     }
 
     void afterCommit(Company company, long id, String phone) {
@@ -188,7 +216,7 @@ class WhatsAppBookings {
         }
     }
 
-    private void post(Map<String, Object> payload) {
+    private boolean post(Map<String, Object> payload) {
         try {
             var request = HttpRequest.newBuilder(messagesUri).timeout(Duration.ofSeconds(10))
                     .header("Authorization", "Bearer " + accessToken)
@@ -196,16 +224,19 @@ class WhatsAppBookings {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
             var response = http.send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                LOG.warn("Meta rejected a WhatsApp booking notification: HTTP {}", response.statusCode());
+                LOG.warn("Meta rejected a WhatsApp notification: HTTP {}", response.statusCode());
+                return false;
             }
+            return true;
         } catch (IOException failure) {
             LOG.warn("Could not send WhatsApp booking notification: {}", failure.getClass().getSimpleName());
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
         }
+        return false;
     }
 
-    private static String internationalNumber(String phone) {
+    static String internationalNumber(String phone) {
         if (phone == null) return "";
         String number = phone.startsWith("+") ? phone.substring(1) : phone;
         return number.matches("[1-9][0-9]{6,14}") ? number : "";

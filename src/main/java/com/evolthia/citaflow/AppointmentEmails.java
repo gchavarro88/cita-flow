@@ -204,7 +204,7 @@ class AppointmentEmails {
         Email sample = message(company, 123, new Recipient("Cliente de ejemplo", address, "Profesional de ejemplo"),
                 start, start.plusSeconds(1800), template, event, true);
         try {
-            if (event == Event.GENERAL_REMINDER) {
+            if (event == Event.GENERAL_REMINDER || event == Event.REMINDER) {
                 sendReminder(address, "[Prueba] " + sample.subject(), sample.text(), sample.images(), company);
             } else {
                 deliver(sample.withSubject("[Prueba] " + sample.subject()));
@@ -253,15 +253,7 @@ class AppointmentEmails {
     void sendReminder(String recipient, String subject, String body, List<AppointmentEmailTemplates.Image> images,
                       Company company) throws MessagingException {
         if (!configured()) throw new MessagingException("Email delivery is not configured");
-        deliver(new Email(recipient, subject, body, images,
-                "https://citaflow.evolthia.com/?company=" + company.slug(), "Reservar una cita").withCompany(company));
-    }
-
-    void sendAppointmentReminder(String recipient, String subject, String body, List<AppointmentEmailTemplates.Image> images,
-                                 Company company, long id, Instant start, Instant end) throws MessagingException {
-        if (!configured()) throw new MessagingException("Email delivery is not configured");
-        deliver(new Email(recipient, subject, body, images, null, null, company,
-                BookingCalendar.links(company, id, recipient, start, end), BookingCalendar.ics(company, id, start, end)));
+        deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
     private static void addMailIcon(MimeMultipart related, String name) throws MessagingException {

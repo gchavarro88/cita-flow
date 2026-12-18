@@ -52,15 +52,18 @@ class BookingService {
     private final EmployeeRepository employees;
     private final AppointmentEmails emails;
     private final WhatsAppBookings whatsApp;
+    private final ScheduledReminders reminders;
 
     BookingService(TenantPersistence persistence, AppointmentRepository appointments, EmployeeRepository employees,
-                   CustomerRepository customers, AppointmentEmails emails, WhatsAppBookings whatsApp) {
+                   CustomerRepository customers, AppointmentEmails emails, WhatsAppBookings whatsApp,
+                   ScheduledReminders reminders) {
         this.persistence = persistence;
         this.appointments = appointments;
         this.customers = customers;
         this.employees = employees;
         this.emails = emails;
         this.whatsApp = whatsApp;
+        this.reminders = reminders;
     }
 
     private void lockEmployee(long id) {
@@ -195,13 +198,15 @@ class BookingService {
 
                 long customer = guest == null ? customerId(jdbc, access, request.customerId())
                         : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
+                String whatsAppRecipient = guest != null && guest.whatsAppOptIn()
+                        ? WhatsAppBookings.internationalNumber(guest.phone()) : "";
                 long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
                         utc(start), utc(end), price, AppointmentEntity.Status.PENDING,
-                        codeHash)).id();
+                        codeHash, whatsAppRecipient.isEmpty() ? null : whatsAppRecipient)).id();
                 history(jdbc, id, access, "BOOKED", start);
                 emails.afterCommit(jdbc, company, id, customer, request.employeeId(), start, end, Event.BOOKED);
-                if (guest != null && guest.whatsAppOptIn()) {
-                    whatsApp.afterCommit(company, id, guest.phone());
+                if (!whatsAppRecipient.isEmpty()) {
+                    whatsApp.afterCommit(company, id, whatsAppRecipient);
                 }
                 return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
@@ -389,6 +394,12 @@ class BookingService {
                 if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, appointment.customerId(), appointment.employeeId(), start, end, event);
             }
+            boolean confirmedByClient = change.action() == Action.CONFIRM
+                    && (access == null || !access.admin() && access.roles().contains(Role.CUSTOMER));
+            if (confirmedByClient || (change.action() == Action.RESCHEDULE && event != null && next == State.CONFIRMED)) {
+                appointments.flush();
+                reminders.queueConfirmed(jdbc, company, id, confirmedByClient);
+            }
             return new Appointment(id, appointment.customerId(), appointment.employeeId(), appointment.serviceId(),
                     start, end, appointment.price(), next, appointment.serviceName(), appointment.serviceCategory());
         });
@@ -488,6 +499,10 @@ class BookingService {
             if (event != null) {
                 if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, customer, nextEmployee, input.start(), end, event);
+            }
+            if (next == State.CONFIRMED && (slotChanged || customerChanged)) {
+                appointments.flush();
+                reminders.queueConfirmed(jdbc, company, id, false);
             }
             return new Appointment(id, customer, nextEmployee, input.serviceId(), input.start(), end, price, next);
         });
