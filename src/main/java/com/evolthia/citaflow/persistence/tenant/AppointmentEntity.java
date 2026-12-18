@@ -28,10 +28,13 @@ public class AppointmentEntity {
     private Status status;
     @Column(name = "guest_token_hash")
     private byte[] guestTokenHash;
+    @Column(name = "whatsapp_opt_in_phone")
+    private String whatsAppOptInPhone;
 
     protected AppointmentEntity() {}
 
-    public AppointmentEntity(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends, BigDecimal price, Status status, byte[] guestTokenHash) {
+    public AppointmentEntity(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
+                             BigDecimal price, Status status, byte[] guestTokenHash, String whatsAppOptInPhone) {
         this.customerId = customerId;
         this.employeeId = employeeId;
         this.serviceId = serviceId;
@@ -40,6 +43,7 @@ public class AppointmentEntity {
         this.price = price;
         this.status = status;
         this.guestTokenHash = guestTokenHash;
+        this.whatsAppOptInPhone = whatsAppOptInPhone;
     }
 
     public long id() { return id; }
@@ -49,6 +53,7 @@ public class AppointmentEntity {
 
     public void edit(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
                      BigDecimal price, Status status) {
+        if (this.customerId != customerId) whatsAppOptInPhone = null;
         this.customerId = customerId;
         this.employeeId = employeeId;
         this.serviceId = serviceId;

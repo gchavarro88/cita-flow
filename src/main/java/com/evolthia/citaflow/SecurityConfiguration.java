@@ -24,7 +24,8 @@ class SecurityConfiguration {
                                 "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll();
                     }
                     access.requestMatchers(HttpMethod.GET, WhatsAppWebhookController.PATH).permitAll()
-                            .requestMatchers(HttpMethod.POST, WhatsAppWebhookController.PATH).permitAll();
+                            .requestMatchers(HttpMethod.POST, WhatsAppWebhookController.PATH,
+                                    MarketingContactController.PATH).permitAll();
                     access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/services",
                                     "/api/v1/public/*/availability", "/api/v1/public/*/professionals",
                                     "/api/v1/public/*/slots", "/api/v1/public/*/reviews").permitAll()

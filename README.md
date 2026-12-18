@@ -54,7 +54,7 @@ guarda la reserva primero y envía la notificación al celular internacional que
 indicó, además del correo.
 
 En WhatsApp Manager crea una plantilla **Utility** llamada `citaflow_reserva_agendada_v1` con
-idioma **Español** (`es`), variables posicionales y este cuerpo:
+idioma **Español (Colombia)** (`es_CO`), variables posicionales y este cuerpo:
 
 ```text
 Hola, {{1}}:
@@ -85,6 +85,18 @@ Suscribe el webhook a `messages`. En el entorno privado del backend configura la
 `CITAFLOW_WHATSAPP_*` de `.env.example` con el número remitente habilitado y el token de acceso
 de Meta. Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` tras aprobar la plantilla. Prueba
 una reserva en el portal, marca WhatsApp y verifica la recepción de ambos avisos y los botones.
+
+Para habilitar los recordatorios por WhatsApp, aprueba en la cuenta del remitente la plantilla
+`citaflow_recordatorio_cita_v1` de categoría **Utility**, en el mismo idioma de reservas.
+Usa un cuerpo informativo con una variable posicional `{{1}}` y sin botones ni componentes dinámicos adicionales.
+Por ejemplo: «Recordatorio de CitaFlow: {{1}} Gracias por tu atención.»
+La variable recibe el cuerpo del correo convertido en una línea de hasta 950 caracteres.
+Activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true` en el backend después de la aprobación.
+
+Si el cliente confirma con al menos una hora de anticipación, se programa un recordatorio automático
+para una hora antes de la cita. El envío a WhatsApp utiliza el número autorizado al reservar.
+Los recordatorios manuales usan la hora programada y requieren correo y teléfono. Un empleado puede
+programarlos para sus citas asignadas. La lista muestra el resultado de cada canal por separado.
 
 ## Probar con Swagger UI
 

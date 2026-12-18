@@ -204,7 +204,7 @@ class AppointmentEmails {
         Email sample = message(company, 123, new Recipient("Cliente de ejemplo", address, "Profesional de ejemplo"),
                 start, start.plusSeconds(1800), template, event, true);
         try {
-            if (event == Event.GENERAL_REMINDER) {
+            if (event == Event.GENERAL_REMINDER || event == Event.REMINDER) {
                 sendReminder(address, "[Prueba] " + sample.subject(), sample.text(), sample.images(), company);
             } else {
                 deliver(sample.withSubject("[Prueba] " + sample.subject()));
@@ -253,15 +253,19 @@ class AppointmentEmails {
     void sendReminder(String recipient, String subject, String body, List<AppointmentEmailTemplates.Image> images,
                       Company company) throws MessagingException {
         if (!configured()) throw new MessagingException("Email delivery is not configured");
-        deliver(new Email(recipient, subject, body, images,
-                "https://citaflow.evolthia.com/?company=" + company.slug(), "Reservar una cita").withCompany(company));
+        deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
-    void sendAppointmentReminder(String recipient, String subject, String body, List<AppointmentEmailTemplates.Image> images,
-                                 Company company, long id, Instant start, Instant end) throws MessagingException {
+    void sendSalesInquiry(String replyTo, String body) throws MessagingException {
         if (!configured()) throw new MessagingException("Email delivery is not configured");
-        deliver(new Email(recipient, subject, body, images, null, null, company,
-                BookingCalendar.links(company, id, recipient, start, end), BookingCalendar.ics(company, id, start, end)));
+        var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
+        var address = new InternetAddress(SENDER);
+        message.setFrom(address);
+        message.setRecipient(Message.RecipientType.TO, address);
+        message.setReplyTo(new InternetAddress[]{new InternetAddress(replyTo, true)});
+        message.setSubject("Consulta comercial CitaFlow", StandardCharsets.UTF_8.name());
+        message.setText(body, StandardCharsets.UTF_8.name());
+        sendMimeMessage(message);
     }
 
     private static void addMailIcon(MimeMultipart related, String name) throws MessagingException {
@@ -346,6 +350,10 @@ class AppointmentEmails {
             mixed.addBodyPart(calendar);
             message.setContent(mixed);
         }
+        sendMimeMessage(message);
+    }
+
+    private void sendMimeMessage(MimeMessage message) throws MessagingException {
         if (graph.enabled()) {
             graph.send(SENDER, message);
         } else {
