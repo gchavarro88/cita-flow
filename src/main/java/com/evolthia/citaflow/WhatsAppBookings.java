@@ -64,7 +64,7 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_PHONE_NUMBER_ID:}") String senderId,
                      @Value("${CITAFLOW_WHATSAPP_ACCESS_TOKEN:}") String accessToken,
                      @Value("${CITAFLOW_WHATSAPP_BOOKING_TEMPLATE:citaflow_reserva_agendada_v1}") String template,
-                     @Value("${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es}") String language,
+                     @Value("${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}") String language,
                      @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret) {
         this.tenants = tenants;
         this.platform = platform;

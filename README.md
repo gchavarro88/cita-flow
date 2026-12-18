@@ -54,7 +54,7 @@ guarda la reserva primero y envía la notificación al celular internacional que
 indicó, además del correo.
 
 En WhatsApp Manager crea una plantilla **Utility** llamada `citaflow_reserva_agendada_v1` con
-idioma **Español** (`es`), variables posicionales y este cuerpo:
+idioma **Español (Colombia)** (`es_CO`), variables posicionales y este cuerpo:
 
 ```text
 Hola, {{1}}:
