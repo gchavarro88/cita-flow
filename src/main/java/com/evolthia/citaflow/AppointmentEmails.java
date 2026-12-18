@@ -256,6 +256,18 @@ class AppointmentEmails {
         deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
+    void sendSalesInquiry(String replyTo, String body) throws MessagingException {
+        if (!configured()) throw new MessagingException("Email delivery is not configured");
+        var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
+        var address = new InternetAddress(SENDER);
+        message.setFrom(address);
+        message.setRecipient(Message.RecipientType.TO, address);
+        message.setReplyTo(new InternetAddress[]{new InternetAddress(replyTo, true)});
+        message.setSubject("Consulta comercial CitaFlow", StandardCharsets.UTF_8.name());
+        message.setText(body, StandardCharsets.UTF_8.name());
+        sendMimeMessage(message);
+    }
+
     private static void addMailIcon(MimeMultipart related, String name) throws MessagingException {
         var image = new MimeBodyPart();
         try (var stream = new ClassPathResource("mail/" + name + ".png").getInputStream()) {
@@ -338,6 +350,10 @@ class AppointmentEmails {
             mixed.addBodyPart(calendar);
             message.setContent(mixed);
         }
+        sendMimeMessage(message);
+    }
+
+    private void sendMimeMessage(MimeMessage message) throws MessagingException {
         if (graph.enabled()) {
             graph.send(SENDER, message);
         } else {
