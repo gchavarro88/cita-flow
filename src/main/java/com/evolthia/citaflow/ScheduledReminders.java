@@ -69,9 +69,22 @@ class ScheduledReminders {
         return AppointmentEmailTemplates.previewImages(registry.database(company.database()).jdbc(), event);
     }
 
+    Channels channels() {
+        return new Channels(emails.configured(), whatsApp.remindersConfigured());
+    }
+
     long schedule(Company company, Access access, Input input) {
-        if (!emails.configured() || !whatsApp.remindersConfigured()) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email and WhatsApp reminders must be configured");
+        var channels = input.channels() == null ? List.of(Delivery.EMAIL) : input.channels();
+        if (channels.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecciona al menos un canal de envío.");
+        }
+        boolean email = channels.contains(Delivery.EMAIL);
+        boolean whatsapp = channels.contains(Delivery.WHATSAPP);
+        if (email && !emails.configured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El correo de recordatorios no está configurado.");
+        }
+        if (whatsapp && !whatsApp.remindersConfigured()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "WhatsApp para recordatorios no está configurado.");
         }
         if (!access.admin() && input.appointmentId() == null) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
@@ -103,12 +116,12 @@ class ScheduledReminders {
                 recipient = new Recipient(input.name() == null || input.name().isBlank() ? "cliente" : input.name().strip(),
                         input.email(), input.phone());
             }
-            if (recipient.email() == null || recipient.email().isBlank() || !recipient.email().matches(ContactValidation.EMAIL)) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Provide a valid recipient email address");
+            if (email && (recipient.email() == null || !recipient.email().matches(ContactValidation.EMAIL))) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "El destinatario necesita un correo electrónico válido.");
             }
-            String phone = WhatsAppBookings.internationalNumber(recipient.phone());
-            if (phone.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Provide a valid WhatsApp number with country code");
+            String phone = whatsapp ? WhatsAppBookings.internationalNumber(recipient.phone()) : "";
+            if (whatsapp && phone.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "El destinatario necesita un teléfono de WhatsApp con indicativo.");
             }
             var local = (appointment == null ? input.start() : appointment.start()).atZone(ZoneId.of(company.zone()));
             Map<String, String> variables = new java.util.HashMap<>(Map.of("empresa", company.name(), "cliente", recipient.name(),
@@ -123,14 +136,14 @@ class ScheduledReminders {
             if (subject.length() > 200) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rendered subject is too long");
             }
-            if (!WhatsAppBookings.validReminderBody(body)) {
-                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "The rendered message exceeds the WhatsApp limit of 950 characters");
+            if (whatsapp && !WhatsAppBookings.validReminderBody(body)) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "El mensaje de WhatsApp debe tener entre 1 y 950 caracteres después de completar las variables.");
             }
-            long id = insert(jdbc, appointment == null ? input.customerId() : appointment.customerId(),
-                    recipient, subject, body, input.start(), input.appointmentId(),
-                    appointment == null ? null : appointment.start(), false, phone);
+            Long customerId = appointment == null ? input.customerId() : Long.valueOf(appointment.customerId());
+            long id = insert(jdbc, customerId, recipient, subject, body, input.start(), input.appointmentId(),
+                    appointment == null ? null : appointment.start(), false, email, phone);
             // Snapshot the attachments along with the edited message.
-            if (input.includeAttachments()) {
+            if (email && input.includeAttachments()) {
                 jdbc.sql("""
                         INSERT INTO scheduled_reminder_attachment (reminder_id, file_name, image_type, image_data)
                         SELECT ?, file_name, image_type, image_data FROM appointment_email_attachment
@@ -166,20 +179,21 @@ class ScheduledReminders {
         String body = AppointmentEmailTemplates.render(template.body(), values);
         String phone = details.whatsAppOptIn() ? WhatsAppBookings.internationalNumber(details.phone()) : "";
         insert(jdbc, details.customerId(), new Recipient(details.customer(), details.email(), details.phone()),
-                subject, body, sendAt, appointmentId, details.start(), true, phone);
+                subject, body, sendAt, appointmentId, details.start(), true, true, phone);
     }
 
     private long insert(JdbcClient jdbc, Long customerId, Recipient recipient, String subject, String body,
-                        Instant sendAt, Long appointmentId, Instant appointmentStart, boolean automatic, String phone) {
+                        Instant sendAt, Long appointmentId, Instant appointmentStart, boolean automatic, boolean email, String phone) {
         var key = new GeneratedKeyHolder();
         jdbc.sql("""
                 INSERT INTO scheduled_reminder
-                (customer_id, recipient_name, destination, channel, subject, body, scheduled_at,
+                (customer_id, recipient_name, destination, channel, subject, body, scheduled_at, status,
                  appointment_id, appointment_start, automatic_reminder, whatsapp_phone, whatsapp_status)
-                VALUES (:customer, :name, :email, 'EMAIL', :subject, :body, :start, :appointment,
+                VALUES (:customer, :name, :email, :channel, :subject, :body, :start, :status, :appointment,
                         :appointmentStart, :automatic, :phone, :whatsappStatus)
                 """).param("customer", customerId).param("name", recipient.name())
-                .param("email", recipient.email() == null ? "" : recipient.email())
+                .param("email", email && recipient.email() != null ? recipient.email() : "")
+                .param("channel", email ? "EMAIL" : "WHATSAPP").param("status", email ? "PENDING" : "SKIPPED")
                 .param("subject", subject).param("body", body).param("start", BookingService.utc(sendAt))
                 .param("appointment", appointmentId)
                 .param("appointmentStart", appointmentStart == null ? null : BookingService.utc(appointmentStart))
@@ -293,7 +307,7 @@ class ScheduledReminders {
                 rs.getString("file_name"), rs.getString("image_type"), rs.getBytes("image_data"))).list();
     }
 
-    private enum Delivery {
+    enum Delivery {
         EMAIL("", "sent_at", "failure_reason"), WHATSAPP("whatsapp_", "whatsapp_sent_at", "whatsapp_failure_reason");
 
         private final String status;
@@ -348,7 +362,8 @@ class ScheduledReminders {
                  @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
                  @Pattern(regexp = ContactValidation.PHONE) String phone,
                  @NotBlank @Size(max = 200) String subject, @NotBlank @Size(max = 8000) String body,
-                 @NotNull @Future Instant start, boolean includeAttachments) {}
+                 @NotNull @Future Instant start, boolean includeAttachments, @Size(max = 2) List<@NotNull Delivery> channels) {}
+    record Channels(boolean email, boolean whatsapp) {}
     record View(long id, Long customerId, String recipient, String email, String subject, String body,
                 Instant start, String state, Instant sentAt, String failureReason, Long appointmentId, Instant appointmentStart,
                 boolean automatic, String phone, String whatsAppState, Instant whatsAppSentAt, String whatsAppFailureReason) {}
