@@ -95,8 +95,9 @@ Activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true` en el backend después de la ap
 
 Si el cliente confirma con al menos una hora de anticipación, se programa un recordatorio automático
 para una hora antes de la cita. El envío a WhatsApp utiliza el número autorizado al reservar.
-Los recordatorios manuales usan la hora programada y requieren correo y teléfono. Un empleado puede
-programarlos para sus citas asignadas. La lista muestra el resultado de cada canal por separado.
+Los recordatorios manuales usan la hora programada y permiten elegir correo, WhatsApp o ambos.
+Cada canal exige sus datos de contacto y su propia configuración. Un empleado puede programarlos
+para sus citas asignadas. La lista muestra el resultado de cada canal por separado.
 
 ## Probar con Swagger UI
 

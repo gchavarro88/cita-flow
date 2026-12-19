@@ -7,6 +7,7 @@ import com.evolthia.citaflow.PlatformController.Role;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -27,6 +28,17 @@ class ReminderController {
     List<ScheduledReminders.View> list(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         Company company = platform.company(slug, true);
         return reminders.list(company, staff(company, jwt));
+    }
+
+    @GetMapping("/channels")
+    ScheduledReminders.Channels channels(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+        staff(platform.company(slug, true), jwt);
+        return reminders.channels();
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    ProblemDetail reminderError(ResponseStatusException failure) {
+        return failure.getBody();
     }
 
     @GetMapping("/templates")
