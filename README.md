@@ -87,8 +87,10 @@ de Meta. Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` tras aprobar la plantil
 una reserva en el portal, marca WhatsApp y verifica la recepción de ambos avisos y los botones.
 
 Para habilitar los recordatorios por WhatsApp, aprueba en la cuenta del remitente la plantilla
-`citaflow_recordatorio_cita_v1` de categoría **Utility**, en el mismo idioma de reservas.
-Usa un cuerpo informativo con una variable posicional `{{1}}` y sin botones ni componentes dinámicos adicionales.
+`citaflow_recordatorio_cita_v1` con un encabezado de imagen y una variable posicional `{{1}}` en el cuerpo.
+Si el idioma aprobado difiere del idioma de reservas, configúralo en `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE`.
+El encabezado usa el logo público de CitaFlow por defecto. Configura `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL`
+para usar otra imagen HTTPS pública. Si la plantilla aprobada es solo de texto, define esa variable como vacía.
 Por ejemplo: «Recordatorio de CitaFlow: {{1}} Gracias por tu atención.»
 La variable recibe el cuerpo del correo convertido en una línea de hasta 950 caracteres.
 Activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true` en el backend después de la aprobación.
