@@ -38,6 +38,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 @Component
 class WhatsAppBookings {
+    static final String REMINDER_IMAGE_PATH = "/api/v1/public/branding/whatsapp-reminder.png";
+    private static final String DEFAULT_REMINDER_IMAGE = "https://citaflow.evolthia.com" + REMINDER_IMAGE_PATH;
+
     private static final Logger LOG = LoggerFactory.getLogger(WhatsAppBookings.class);
     private static final List<Kind> BUTTONS = List.of(
             Kind.CONFIRM, Kind.RESCHEDULE, Kind.CANCEL, Kind.GOOGLE, Kind.MICROSOFT, Kind.CALENDAR);
@@ -54,6 +57,8 @@ class WhatsAppBookings {
     private final String language;
     private final boolean reminderEnabled;
     private final String reminderTemplate;
+    private final String reminderLanguage;
+    private final String reminderImageUrl;
     private final byte[] signingKey;
     private final URI messagesUri;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -69,7 +74,9 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}") String language,
                      @Value("${CITAFLOW_WHATSAPP_APP_SECRET:}") String appSecret,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_ENABLED:false}") boolean reminderEnabled,
-                     @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate) {
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate,
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_LANGUAGE:${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}}") String reminderLanguage,
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:" + DEFAULT_REMINDER_IMAGE + "}") String reminderImageUrl) {
         this.tenants = tenants;
         this.platform = platform;
         this.json = json;
@@ -78,12 +85,14 @@ class WhatsAppBookings {
         this.template = template;
         this.language = language;
         this.reminderTemplate = reminderTemplate;
+        this.reminderLanguage = reminderLanguage;
+        this.reminderImageUrl = reminderImageUrl.strip();
         this.signingKey = appSecret.getBytes(StandardCharsets.UTF_8);
         this.enabled = enabled && version.matches("v[0-9]+\\.[0-9]+") && senderId.matches("[0-9]+")
                 && !accessToken.isBlank() && !appSecret.isBlank() && !template.isBlank() && !language.isBlank();
         this.messagesUri = this.enabled
                 ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
-        this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank();
+        this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank() && !reminderLanguage.isBlank();
         if (enabled && !this.enabled) {
             LOG.warn("WhatsApp booking notifications are disabled because the configuration is incomplete");
         }
@@ -102,13 +111,25 @@ class WhatsAppBookings {
         return !text.isEmpty() && text.codePointCount(0, text.length()) <= 950;
     }
 
-    boolean sendReminder(String phone, String body) {
+    Optional<String> sendReminder(String phone, String body) {
         String recipient = internationalNumber(phone);
-        if (!reminderEnabled || recipient.isEmpty() || !validReminderBody(body)) return false;
-        var parameter = Map.of("type", "text", "text", reminderText(body));
-        return post(Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
-                "template", Map.of("name", reminderTemplate, "language", Map.of("code", language),
-                        "components", List.of(Map.of("type", "body", "parameters", List.of(parameter))))));
+        if (!reminderEnabled) return Optional.of("WhatsApp para recordatorios no está configurado");
+        if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
+        if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
+        return post(reminderPayload(recipient, body));
+    }
+
+    Map<String, Object> reminderPayload(String recipient, String body) {
+        var components = new ArrayList<Map<String, Object>>();
+        if (!reminderImageUrl.isEmpty()) {
+            var image = Map.of("type", "image", "image", Map.of("link", reminderImageUrl));
+            components.add(Map.of("type", "header", "parameters", List.of(image)));
+        }
+        var text = Map.of("type", "text", "text", reminderText(body));
+        components.add(Map.of("type", "body", "parameters", List.of(text)));
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", reminderTemplate, "language", Map.of("code", reminderLanguage),
+                        "components", components));
     }
 
     void afterCommit(Company company, long id, String phone) {
@@ -216,24 +237,41 @@ class WhatsAppBookings {
         }
     }
 
-    private boolean post(Map<String, Object> payload) {
+    private Optional<String> post(Map<String, Object> payload) {
         try {
             var request = HttpRequest.newBuilder(messagesUri).timeout(Duration.ofSeconds(10))
                     .header("Authorization", "Bearer " + accessToken)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(payload))).build();
-            var response = http.send(request, HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                LOG.warn("Meta rejected a WhatsApp notification: HTTP {}", response.statusCode());
-                return false;
-            }
-            return true;
+            var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() >= 200 && response.statusCode() < 300) return Optional.empty();
+
+            String failure = rejection(response.statusCode(), response.body());
+            LOG.warn("WhatsApp request rejected: {}", failure);
+            return Optional.of(failure);
         } catch (IOException failure) {
-            LOG.warn("Could not send WhatsApp booking notification: {}", failure.getClass().getSimpleName());
+            LOG.warn("Could not send WhatsApp notification: {}", failure.getClass().getSimpleName());
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
         }
-        return false;
+        return Optional.of("No se pudo confirmar la respuesta de Meta");
+    }
+
+    String rejection(int status, byte[] body) {
+        String reason = "Meta rechazó el envío (HTTP " + status;
+        try {
+            var payload = json.readTree(body);
+            if (payload != null) {
+                var error = payload.path("error");
+                var code = error.path("code");
+                var subcode = error.path("error_subcode");
+                if (code.isIntegralNumber() && code.canConvertToInt()) reason += ", código " + code.intValue();
+                if (subcode.isIntegralNumber() && subcode.canConvertToInt()) reason += ", subcódigo " + subcode.intValue();
+            }
+        } catch (IOException ignored) {
+            // Some upstream HTTP errors do not use the Graph API JSON format.
+        }
+        return reason + ")";
     }
 
     static String internationalNumber(String phone) {

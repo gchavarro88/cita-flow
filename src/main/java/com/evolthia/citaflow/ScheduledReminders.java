@@ -263,9 +263,9 @@ class ScheduledReminders {
                     continue;
                 }
                 if (delivery == Delivery.WHATSAPP) {
-                    if (!whatsApp.sendReminder(reminder.phone(), reminder.body())) {
-                        finish(jdbc, reminder.id(), delivery, "FAILED", WhatsAppBookings.validReminderBody(reminder.body())
-                                ? "WhatsApp no confirmó el envío" : "El mensaje supera el límite de WhatsApp");
+                    var rejection = whatsApp.sendReminder(reminder.phone(), reminder.body());
+                    if (rejection.isPresent()) {
+                        finish(jdbc, reminder.id(), delivery, "FAILED", rejection.get());
                         continue;
                     }
                 } else {
