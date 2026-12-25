@@ -250,6 +250,12 @@ class PlatformController {
             return roles.contains(Role.COMPANY_ADMIN);
         }
 
+        void requireCompanyAdmin() {
+            requireAdmin();
+            // Platform-wide access has no tenant membership account.
+            if (account == null) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
         void requireAdmin() {
             if (!admin()) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN);

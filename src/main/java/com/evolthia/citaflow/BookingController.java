@@ -33,6 +33,12 @@ class BookingController {
         this.catalog = catalog;
     }
 
+    @GetMapping("/public/{slug}/theme")
+    CompanyProfile.Theme theme(@PathVariable String slug) {
+        var company = platform.company(slug, true);
+        return CompanyProfile.theme(registry.database(company.database()).jdbc());
+    }
+
     @GetMapping("/public/{slug}/services")
     PublicCatalog services(@PathVariable String slug) {
         var company = platform.company(slug, true);
