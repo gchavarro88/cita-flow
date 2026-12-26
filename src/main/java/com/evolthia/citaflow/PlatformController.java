@@ -62,23 +62,61 @@ class PlatformController {
     }
 
     @GetMapping("/companies/{slug}/subscription")
-    Subscription subscription(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
-        var company = company(slug, true);
+    Memberships.View subscription(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+        var company = registeredCompany(slug, true);
         access(company, token).requireAdmin();
-        return master.sql("SELECT plan_code, started_at FROM subscription WHERE company_id = ?")
-                .param(company.id()).query((rs, row) ->
-                        new Subscription(rs.getString("plan_code"), rs.getTimestamp("started_at").toInstant()))
-                .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        return master.sql(Memberships.QUERY + " WHERE c.id = ?").param(company.id())
+                .query(Memberships::row).single().subscription();
     }
 
-    record Subscription(String planCode, Instant startedAt) {}
-
     @GetMapping("/platform/companies")
-    List<Map<String, Object>> companies(@AuthenticationPrincipal Jwt token) {
+    List<Memberships.CompanyRow> companies(@AuthenticationPrincipal Jwt token) {
         requireSuperAdmin(token);
-        return companies.findTop200ByOrderById().stream()
-                .<Map<String, Object>>map(company -> Map.of("slug", company.slug(), "name", company.name(),
-                        "status", company.status())).toList();
+        return master.sql(Memberships.QUERY + " ORDER BY c.id LIMIT 200").query(Memberships::row).list();
+    }
+
+    record StatusChange(@NotBlank @Pattern(regexp = "ACTIVE|INACTIVE") String status) {}
+
+    @PutMapping("/platform/companies/{slug}/status")
+    StatusChange updateStatus(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                              @Valid @RequestBody StatusChange input) {
+        requireSuperAdmin(token);
+        return transactions.execute(tx -> {
+            var company = registeredCompany(slug, false);
+            boolean deactivate = "INACTIVE".equals(input.status());
+            int changed = master.sql("UPDATE company SET status = ? WHERE id = ? AND status = ?")
+                    .params(input.status(), company.id(), deactivate ? "ACTIVE" : "INACTIVE").update();
+            if (changed != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Company status changed");
+            if (deactivate) {
+                master.sql("DELETE FROM browser_session WHERE company_slug = ?")
+                        .param(company.slug()).update();
+            }
+            audit(token, company, deactivate ? "DEACTIVATED" : "REACTIVATED");
+            return input;
+        });
+    }
+
+    @PostMapping("/platform/companies/{slug}/subscription/preview")
+    Memberships.View preview(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                             @RequestBody Memberships.Change change) {
+        requireSuperAdmin(token);
+        var company = registeredCompany(slug, true);
+        var now = Instant.now();
+        return Memberships.Period.grant(change, company.zone(), now).view(company.zone(), now);
+    }
+
+    @PutMapping("/platform/companies/{slug}/subscription")
+    Memberships.View grantSubscription(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                                       @RequestBody Memberships.Change change) {
+        requireSuperAdmin(token);
+        var company = registeredCompany(slug, true);
+        return transactions.execute(status -> {
+            var now = Instant.now();
+            var period = Memberships.Period.grant(change, company.zone(), now);
+            period.save(master, company.id());
+            audit(token, company, "MEMBERSHIP_" + period.planCode() + "_" + change.months().intValue());
+            return period.view(company.zone(), now);
+        });
     }
 
     @PostMapping("/platform/companies/{slug}/setup-reminder")
@@ -125,7 +163,11 @@ class PlatformController {
                     INSERT INTO company (slug, name, zone_id, currency, database_name, initial_admin_subject)
                     VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id
                     """).params(request.slug(), request.name(), request.timeZone(), request.currency(), database, adminSubject).update();
-            Company registered = company(request.slug(), false);
+            Company registered = registeredCompany(request.slug(), false);
+            if (master.sql("SELECT status FROM company WHERE id = ?").param(registered.id())
+                    .query(String.class).single().equals("INACTIVE")) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Reactivate the existing company");
+            }
             String initialAdmin = master.sql("SELECT initial_admin_subject FROM company WHERE id = ?")
                     .param(registered.id()).query(String.class).single();
             if (!initialAdmin.equals(adminSubject) || !registered.name().equals(request.name()) || !registered.zone().equals(request.timeZone())
@@ -147,20 +189,26 @@ class PlatformController {
         }
         return transactions.execute(status -> {
             int activated = master.sql("""
-                    UPDATE company SET status = 'ACTIVE' WHERE id = ? AND status = 'PROVISIONING'
+                    UPDATE company SET status = 'ACTIVE', onboarding_state = 'GUIDED' WHERE id = ? AND status = 'PROVISIONING'
                     """).param(company.id()).update();
             if (activated == 1) {
+                var activation = Instant.now();
                 grant(company, adminSubject, Role.COMPANY_ADMIN,
                         localAuth ? request.admin().password() : null);
-                master.sql("INSERT INTO subscription (company_id, plan_code) VALUES (?, 'FREE')")
-                        .param(company.id()).update();
+                Memberships.Period.trialAt(activation).save(master, company.id());
                 audit(token, company, "ACTIVATED");
             }
-            return company(request.slug(), true);
+            return registeredCompany(request.slug(), true);
         });
     }
 
     Company company(String slug, boolean activeOnly) {
+        var company = registeredCompany(slug, activeOnly);
+        Memberships.requireCurrent(Memberships.expiry(master, slug), Instant.now());
+        return company;
+    }
+
+    private Company registeredCompany(String slug, boolean activeOnly) {
         return companies.findBySlug(slug)
                 .filter(company -> !activeOnly || "ACTIVE".equals(company.status()))
                 .map(company -> new Company(company.id(), company.slug(), company.name(), company.zone(),
@@ -194,6 +242,10 @@ class PlatformController {
     }
 
     long grant(Company company, String subject, Role role, String initialPassword) {
+        return grant(company, subject, role, initialPassword, true);
+    }
+
+    long grant(Company company, String subject, Role role, String initialPassword, boolean notify) {
         master.sql("INSERT INTO account (subject) VALUES (?) ON DUPLICATE KEY UPDATE id = id")
                 .param(subject).update();
         Long id = master.sql("SELECT id FROM account WHERE subject = ? AND enabled = TRUE")
@@ -202,7 +254,7 @@ class PlatformController {
         int inserted = master.sql("""
                 INSERT IGNORE INTO membership (company_id, account_id, role) VALUES (?, ?, ?)
                 """).params(company.id(), id, role.name()).update();
-        if (inserted == 1 && localAuth && (role == Role.COMPANY_ADMIN || role == Role.EMPLOYEE)) {
+        if (notify && inserted == 1 && localAuth && (role == Role.COMPANY_ADMIN || role == Role.EMPLOYEE)) {
             localAccounts.findBySubject(subject).ifPresent(identity ->
                     emails.accountCreated(company, identity.email(), identity.name(), role,
                             localAccounts.matchesPassword(identity, initialPassword) ? initialPassword : null));
@@ -248,6 +300,12 @@ class PlatformController {
     record Access(Long account, List<Role> roles) {
         boolean admin() {
             return roles.contains(Role.COMPANY_ADMIN);
+        }
+
+        void requireCompanyAdmin() {
+            requireAdmin();
+            // Platform-wide access has no tenant membership account.
+            if (account == null) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
 
         void requireAdmin() {

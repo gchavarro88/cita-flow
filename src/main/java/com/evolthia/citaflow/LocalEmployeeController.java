@@ -33,8 +33,21 @@ class LocalEmployeeController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void create(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
                 @Valid @RequestBody NewEmployee request) {
+        register(slug, jwt, request, true);
+    }
+
+    @PostMapping("/onboarding")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void onboarding(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+                    @Valid @RequestBody NewEmployee request) {
+        register(slug, jwt, request, false);
+    }
+
+    private void register(String slug, Jwt jwt, NewEmployee request, boolean notify) {
         var company = platform.company(slug, true);
-        platform.access(company, jwt).requireAdmin();
+        var access = platform.access(company, jwt);
+        if (notify) access.requireAdmin();
+        else access.requireCompanyAdmin();
 
         var credentials = request.credentials();
         var identity = slug + ":" + LocalAccounts.normalize(credentials.email());
@@ -44,7 +57,7 @@ class LocalEmployeeController {
         long account = masterTransaction.execute(status -> accounts.create(subject, credentials, false));
         catalog.saveEmployee(company.database(), account,
                 new OperationsController.Employee(subject, credentials.name(), request.specialization()));
-        platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password());
+        platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password(), notify);
     }
 
     record NewEmployee(@NotNull @Valid LocalAccounts.Credentials credentials,

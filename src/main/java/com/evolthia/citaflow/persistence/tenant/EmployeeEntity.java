@@ -12,6 +12,9 @@ public class EmployeeEntity {
     private Long accountId;
     private String name;
     private String specialization;
+    private boolean active;
+
+    public boolean active() { return active; }
 
     protected EmployeeEntity() {}
 

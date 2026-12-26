@@ -14,6 +14,30 @@ import org.springframework.web.server.ResponseStatusException;
 final class CompanyProfile {
     private CompanyProfile() {}
 
+    record Theme(String style) {
+        private static final java.util.Set<String> ALLOWED = java.util.Set.of(
+                "original", "veterinary", "nails", "beauty", "massage", "tattoo", "clinic", "legal", "executive");
+
+        void validate() {
+            if (style == null || !ALLOWED.contains(style)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Estilo de empresa inválido.");
+            }
+        }
+    }
+
+    static Theme theme(JdbcClient jdbc) {
+        return new Theme(jdbc.sql("SELECT visual_theme FROM company_profile WHERE id = 1")
+                .query(String.class).optional().orElse("original"));
+    }
+
+    static void saveTheme(JdbcClient jdbc, Theme theme) {
+        theme.validate();
+        jdbc.sql("""
+                INSERT INTO company_profile (id, visual_theme) VALUES (1, :style)
+                ON DUPLICATE KEY UPDATE visual_theme = :style
+                """).param("style", theme.style()).update();
+    }
+
     static View get(JdbcClient jdbc) {
         var details = details(jdbc);
         var logo = details.logo();

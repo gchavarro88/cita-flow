@@ -33,6 +33,12 @@ class BookingController {
         this.catalog = catalog;
     }
 
+    @GetMapping("/public/{slug}/theme")
+    CompanyProfile.Theme theme(@PathVariable String slug) {
+        var company = platform.company(slug, true);
+        return CompanyProfile.theme(registry.database(company.database()).jdbc());
+    }
+
     @GetMapping("/public/{slug}/services")
     PublicCatalog services(@PathVariable String slug) {
         var company = platform.company(slug, true);
@@ -75,7 +81,7 @@ class BookingController {
         return registry.database(company.database()).jdbc().sql("""
                 SELECT e.id, e.name, e.specialization FROM employee e
                 JOIN employee_service es ON es.employee_id = e.id
-                WHERE es.service_id = ? ORDER BY e.name, e.id
+                WHERE e.active AND es.service_id = ? ORDER BY e.name, e.id
                 """).param(serviceId).query((rs, row) ->
                 new Professional(rs.getLong("id"), rs.getString("name"), rs.getString("specialization"))).list();
     }
@@ -150,7 +156,7 @@ class BookingController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
         return registry.database(company.database()).jdbc().sql("""
-                SELECT id, name, specialization FROM employee WHERE account_id = ? ORDER BY name, id
+                SELECT id, name, specialization FROM employee WHERE active AND account_id = ? ORDER BY name, id
                 """).param(access.account()).query((rs, row) -> new Professional(
                 rs.getLong("id"), rs.getString("name"), rs.getString("specialization"))).list();
     }

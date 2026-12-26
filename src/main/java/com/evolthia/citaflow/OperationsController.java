@@ -36,6 +36,15 @@ class OperationsController {
         this.emails = emails;
     }
 
+    @PutMapping("/theme")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void saveTheme(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+                   @RequestBody CompanyProfile.Theme theme) {
+        var company = platform.company(slug, true);
+        platform.access(company, jwt).requireCompanyAdmin();
+        CompanyProfile.saveTheme(registry.database(company.database()).jdbc(), theme);
+    }
+
     @GetMapping("/profile")
     CompanyProfile.View companyProfile(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return CompanyProfile.get(registry.database(adminCompany(slug, jwt).database()).jdbc());
