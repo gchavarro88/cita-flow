@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -38,7 +39,8 @@ class LocalLoginController {
     }
 
     @PostMapping("/login")
-    @Transactional("transactionManager")
+    // Replaying an already removed cookie must not gap-lock unrelated session inserts.
+    @Transactional(transactionManager = "transactionManager", isolation = Isolation.READ_COMMITTED)
     ResponseEntity<Session> login(@Valid @RequestBody Login input, HttpServletRequest request) {
         var account = accounts.authenticate(input.email(), input.password()).orElseThrow(this::invalidCredentials);
         String company = input.role() == Role.SUPER_ADMIN ? null : input.company();
@@ -91,8 +93,10 @@ class LocalLoginController {
         if (company != null) claims.claim("company", company);
         String token = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(),
                 claims.build())).getTokenValue();
+        var membershipEnd = company == null ? null : Memberships.expiry(master, company);
         return new Session(token, "Bearer", Duration.between(now, expiresAt).toSeconds(),
-                account.name(), account.email(), role, company);
+                account.name(), account.email(), role, company, membershipEnd,
+                membershipEnd != null && !membershipEnd.isAfter(now));
     }
 
     @PutMapping("/password")
@@ -120,5 +124,5 @@ class LocalLoginController {
     record Login(@NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email, @NotBlank @Size(max = 128) String password,
                  @NotNull Role role, @Size(max = 48) @Pattern(regexp = "[a-z0-9]+(?:-[a-z0-9]+)*") String company) {}
     record Session(String accessToken, String tokenType, long expiresIn, String name, String email, Role role,
-                   String company) {}
+                   String company, Instant membershipExpiresAt, boolean membershipExpired) {}
 }

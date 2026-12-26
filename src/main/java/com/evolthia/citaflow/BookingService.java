@@ -91,8 +91,10 @@ class BookingService {
         if (date.isBefore(now.atZone(zone).toLocalDate()) || date.isAfter(limit.atZone(zone).toLocalDate())) {
             return List.of();
         }
+        if (closed(jdbc, date)) return List.of();
         var shift = jdbc.sql("""
                 SELECT sch.starts, sch.ends, s.duration_minutes FROM employee_schedule sch
+                JOIN employee e ON e.id = sch.employee_id AND e.active
                 JOIN employee_service es ON es.employee_id = sch.employee_id
                 JOIN service s ON s.id = es.service_id
                 WHERE sch.employee_id = ? AND sch.weekday = ? AND s.id = ?
@@ -192,8 +194,9 @@ class BookingService {
                 boolean provides = jdbc.sql("""
                         SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
                         """).params(request.employeeId(), request.serviceId()).query(Boolean.class).single();
+                lockCalendar(jdbc);
                 if (!provides || !available(jdbc, company, request.employeeId(), start, end, 0)) {
-                    throw conflict("Employee is unavailable for this service and time");
+                    throw new Unavailable();
                 }
 
                 long customer = guest == null ? customerId(jdbc, access, request.customerId())
@@ -346,8 +349,9 @@ class BookingService {
                     boolean provides = jdbc.sql("""
                             SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
                             """).params(appointment.employeeId(), appointment.serviceId()).query(Boolean.class).single();
+                    lockCalendar(jdbc);
                     if (!provides || !available(jdbc, company, appointment.employeeId(), start, end, id)) {
-                        throw conflict("Requested time is unavailable");
+                        throw new Unavailable();
                     }
                 }
                 case CONFIRM -> {
@@ -479,8 +483,9 @@ class BookingService {
                 boolean provides = jdbc.sql("""
                         SELECT EXISTS (SELECT 1 FROM employee_service WHERE employee_id = ? AND service_id = ?)
                         """).params(nextEmployee, input.serviceId()).query(Boolean.class).single();
+                lockCalendar(jdbc);
                 if (!provides || !available(jdbc, company, nextEmployee, input.start(), end, id)) {
-                    throw conflict("Employee is unavailable for this service and time");
+                    throw new Unavailable();
                 }
             }
 
@@ -576,6 +581,17 @@ class BookingService {
                 .params(id, access.account()).query(Boolean.class).single();
     }
 
+    static boolean closed(JdbcClient jdbc, LocalDate date) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM business_closure WHERE closed_on = ?)")
+                .param(date).query(Boolean.class).single();
+    }
+
+    static final class Unavailable extends RuntimeException {}
+
+    private static void lockCalendar(JdbcClient jdbc) {
+        jdbc.sql("SELECT id FROM calendar_guard WHERE id = 1 FOR SHARE").query(Integer.class).single();
+    }
+
     private boolean available(JdbcClient jdbc, Company company, long id, Instant start, Instant end, long except) {
         ZoneId zone = ZoneId.of(company.zone());
         var localStart = start.atZone(zone);
@@ -584,8 +600,10 @@ class BookingService {
                 || !localStart.getOffset().equals(localEnd.getOffset())) {
             return false;
         }
+        if (closed(jdbc, localStart.toLocalDate())) return false;
         boolean scheduled = jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM employee_schedule WHERE employee_id = ? AND weekday = ?
+                SELECT EXISTS (SELECT 1 FROM employee_schedule sch JOIN employee e ON e.id = sch.employee_id
+                WHERE e.active AND sch.employee_id = ? AND weekday = ?
                 AND starts <= ? AND ends >= ?)
                 """).params(id, localStart.getDayOfWeek().getValue(), localStart.toLocalTime(), localEnd.toLocalTime())
                 .query(Boolean.class).single();

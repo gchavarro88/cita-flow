@@ -36,7 +36,6 @@ class BrowserSessions {
         byte[] random = new byte[32];
         RANDOM.nextBytes(random);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        master.sql("DELETE FROM browser_session WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 100").update();
         master.sql("""
                 INSERT INTO browser_session (token_hash, account_id, role, company_slug, expires_at)
                 VALUES (?, ?, ?, ?, ?)

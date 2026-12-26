@@ -256,6 +256,15 @@ class AppointmentEmails {
         deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
+    void sendPlatformNotice(String recipient, String subject, String body) throws MessagingException {
+        var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
+        message.setFrom(new InternetAddress(SENDER));
+        message.setRecipient(Message.RecipientType.TO, new InternetAddress(recipient, true));
+        message.setSubject(subject, StandardCharsets.UTF_8.name());
+        message.setText(body, StandardCharsets.UTF_8.name());
+        sendMimeMessage(message);
+    }
+
     void sendSalesInquiry(String replyTo, String body) throws MessagingException {
         if (!configured()) throw new MessagingException("Email delivery is not configured");
         var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);

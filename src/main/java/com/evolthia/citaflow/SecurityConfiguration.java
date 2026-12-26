@@ -28,7 +28,7 @@ class SecurityConfiguration {
                             .requestMatchers(HttpMethod.HEAD, WhatsAppBookings.REMINDER_IMAGE_PATH).permitAll()
                             .requestMatchers(HttpMethod.POST, WhatsAppWebhookController.PATH,
                                     MarketingContactController.PATH).permitAll();
-                    access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/theme", "/api/v1/public/*/services",
+                    access.requestMatchers(HttpMethod.GET, "/api/v1/public/*/closures", "/api/v1/public/*/theme", "/api/v1/public/*/services",
                                     "/api/v1/public/*/availability", "/api/v1/public/*/professionals",
                                     "/api/v1/public/*/slots", "/api/v1/public/*/reviews").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/session",

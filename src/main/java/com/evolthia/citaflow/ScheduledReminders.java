@@ -224,6 +224,8 @@ class ScheduledReminders {
         if (!emails.configured() && !whatsApp.remindersConfigured()) return;
         var companies = master.sql("""
                 SELECT id, slug, name, zone_id, currency, database_name FROM company WHERE status = 'ACTIVE'
+                AND NOT EXISTS (SELECT 1 FROM subscription s WHERE s.company_id = company.id
+                    AND s.expires_at_utc <= UTC_TIMESTAMP())
                 """).query((rs, row) -> new Company(rs.getLong("id"), rs.getString("slug"),
                 rs.getString("name"), rs.getString("zone_id"), rs.getString("currency"),
                 rs.getString("database_name"), true)).list();

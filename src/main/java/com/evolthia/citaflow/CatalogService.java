@@ -82,7 +82,7 @@ class CatalogService {
                     .list().stream().collect(Collectors.groupingBy(EmployeeSchedule::employeeId,
                             Collectors.mapping(EmployeeSchedule::workday, Collectors.toList())));
             return staff.stream().map(employee -> new EmployeeView(employee.id(), employee.name(),
-                    employee.specialization(), assignedServices.getOrDefault(employee.id(), List.of()),
+                    employee.specialization(), employee.active(), assignedServices.getOrDefault(employee.id(), List.of()),
                     schedules.getOrDefault(employee.id(), List.of()))).toList();
         });
     }
@@ -158,7 +158,7 @@ class CatalogService {
     }
 
     record CustomerView(long id, String name, String email, String phone) {}
-    record EmployeeView(long id, String name, String specialization,
+    record EmployeeView(long id, String name, String specialization, boolean active,
                         List<OperationsController.AssignedService> services, List<Workday> schedule) {}
     record Workday(int weekday, String starts, String ends) {}
     private record EmployeeService(long employeeId, OperationsController.AssignedService service) {}

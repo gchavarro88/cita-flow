@@ -205,3 +205,19 @@ Para gestionar la cita, envía `action` con `VIEW`, `CANCEL` o `RESCHEDULE`, inc
 Una cita tiene un empleado y un servicio. Cada empleado puede configurar un turno por día y ausencias individuales. La disponibilidad se consulta para una hora concreta. Los identificadores OIDC se asocian explícitamente al registrar un perfil. Incorporar el vínculo entre una reserva de invitado existente y una cuenta requiere un flujo de verificación adicional.
 
 Quedan pendientes las pruebas de integración con MySQL y OIDC, la lista de espera, las notificaciones, los pagos, los reportes, marketing e inteligencia artificial.
+
+### Avisos de renovación de CitaFlow
+
+El panel del administrador y Suscripciones consultan la fecha de la membresía al abrir la pantalla, al recuperar el foco y cada minuto. La fecha y «vence hoy» usan la zona de la empresa. Los días restantes siguen el contador de la membresía (fracciones de 24 horas redondeadas hacia arriba). Las ventanas son 7 a 4 días, 3 a 2, último día y las primeras 24 horas tras vencer. Se procesa solo la ventana vigente. Se incluyen pruebas gratuitas. Se excluyen empresas inactivas, planes desconocidos y períodos sin vencimiento.
+
+El envío automático está apagado por defecto y es independiente del aviso visual. Para habilitarlo en una instalación de producción autorizada:
+
+1. Aplicar Flyway del esquema maestro hasta V6. Verificar que el administrador principal tenga una cuenta local habilitada, rol COMPANY_ADMIN en la empresa y correo de contacto autorizado. Se prioriza el administrador inicial y, en su ausencia, el primero habilitado por ID. Se requiere dirección válida y se excluye al Super Admin. No se usan contactos del catálogo, empleados ni clientes.
+2. Verificar el remitente de plataforma info@evolthia.com con permiso de envío. Usar Microsoft Graph con CITAFLOW_GRAPH_MAIL_ENABLED=true, CITAFLOW_GRAPH_TENANT_ID, CITAFLOW_GRAPH_CLIENT_ID y CITAFLOW_GRAPH_CLIENT_SECRET, o SMTP STARTTLS con Graph apagado y SPRING_MAIL_HOST, SPRING_MAIL_PORT, SPRING_MAIL_USERNAME y SPRING_MAIL_PASSWORD. Usar el gestor de secretos del entorno.
+3. Solo en producción, con perfil Spring prod o production y sin perfiles local, staging, alpha ni test, establecer CITAFLOW_RENEWALS_ENABLED=true. El primer ciclo espera 60 segundos. El intervalo predeterminado es 900000 ms (CITAFLOW_RENEWALS_INTERVAL_MS). Para desactivar el proceso, quitar la bandera y reiniciar. Las plantillas de citas no intervienen en estos avisos.
+
+WhatsApp ofrece contacto manual con el asesor al +57 300 149 0502. No se reutiliza la autorización de reservas. El envío automático de renovación por WhatsApp queda UNAVAILABLE hasta disponer de un teléfono de administrador verificado, consentimiento específico y una plantilla de renovación aprobada.
+
+La tabla maestra membership_notice registra empresa, vencimiento UTC, umbral, canal, intentos, estado y motivo, sin guardar destinatarios ni textos. SENT indica aceptación por el proveedor. Un rechazo explícito admite dos reintentos a partir de 15 y 30 minutos después de cada fallo, solo mientras siga vigente la ventana. FAILED indica que se agotaron. UNAVAILABLE indica ausencia de canal o de destinatario válido. SKIPPED indica que el período cambió antes de enviar. Los resultados inciertos quedan en REVIEW o, si se interrumpió el proceso, en SENDING. Revisar esos casos con el proveedor antes de cualquier intervención manual. El envío externo y la base de datos no comparten una transacción atómica.
+
+Para la prueba opcional de concurrencia, usar exclusivamente un MySQL 8.4 desechable en 127.0.0.1:49201 con base vacía cf_renewal_test. Definir CF_RENEWAL_TEST_PASSWORD con la contraseña root de esa instancia temporal. Ejecutar `CF_RENEWAL_MYSQL_TEST=true mvn -Dtest=RenewalNoticesTest test`. La prueba exige un esquema vacío, crea datos sintéticos y usa un proveedor falso. No habilitar envíos reales para probarla.
