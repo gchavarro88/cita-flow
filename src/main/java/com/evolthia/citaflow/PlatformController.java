@@ -279,7 +279,7 @@ class PlatformController {
         return !localAuth && !superAdmin.isBlank() && superAdmin.equals(token.getSubject());
     }
 
-    private void requireSuperAdmin(Jwt token) {
+    void requireSuperAdmin(Jwt token) {
         if (!isSuperAdmin(token)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }

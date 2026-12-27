@@ -24,9 +24,11 @@ class BookingController {
     private final PlatformController platform;
     private final TenantRegistry registry;
     private final BookingService booking;
+    private final DemoAccess demo;
     private final CatalogService catalog;
 
-    BookingController(PlatformController platform, TenantRegistry registry, BookingService booking, CatalogService catalog) {
+    BookingController(PlatformController platform, TenantRegistry registry, BookingService booking, CatalogService catalog, DemoAccess demo) {
+        this.demo = demo;
         this.platform = platform;
         this.registry = registry;
         this.booking = booking;
@@ -45,7 +47,7 @@ class BookingController {
         var services = catalog.services(company.database());
         var jdbc = registry.database(company.database()).jdbc();
         return new PublicCatalog(company.name(), company.currency(), company.zone(), services,
-                CompanyProfile.get(jdbc), AppointmentReviews.summary(jdbc));
+                CompanyProfile.get(jdbc), AppointmentReviews.summary(jdbc), demo.enabled);
     }
 
     @GetMapping("/public/{slug}/reviews")
@@ -103,7 +105,8 @@ class BookingController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Guest booking cannot specify a customer ID");
         }
         var company = platform.company(slug, true);
-        return booking.book(company, null, request.guest(), request.booking());
+        if (demo.enabled && request.booking().price() != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return booking.book(company, null, demo.fictitiousGuest(slug, request.guest()), request.booking());
     }
 
     @PostMapping("/public/{slug}/appointments/manage")
@@ -204,7 +207,7 @@ class BookingController {
     }
 
     record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services,
-                         CompanyProfile.View profile, AppointmentReviews.Summary reviewSummary) {}
+                         CompanyProfile.View profile, AppointmentReviews.Summary reviewSummary, boolean demo) {}
 
     record ReviewToken(@NotBlank @Pattern(regexp = AppointmentReviews.TOKEN_PATTERN) String token) {}
 
