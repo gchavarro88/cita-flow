@@ -85,7 +85,7 @@ class LocalLoginController {
         if (!permitted) throw invalidCredentials();
     }
 
-    private Session issue(LocalAccounts.Identity account, Role role, String company, String browserToken,
+    Session issue(LocalAccounts.Identity account, Role role, String company, String browserToken,
                           Instant now, Instant expiresAt) {
         var claims = JwtClaimsSet.builder().issuer(LocalTokenConfiguration.ISSUER).subject(account.subject())
                 .issuedAt(now).expiresAt(expiresAt).claim("role", role.name())
