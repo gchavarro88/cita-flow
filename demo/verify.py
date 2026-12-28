@@ -33,6 +33,7 @@ assert not attempt(code)
 token = session['accessToken']
 path = 'companies/master-barber/'
 request(path+'appointments',token=token)
+request(path+'subscription',token=token,expected=403)
 for resource in ['auth/password',path+'appointments',path+'reminders',path+'services','platform/demo',
                  'platform/companies/master-barber/subscription','public/master-barber/appointments']:
     request(resource,{},token,403,'PUT' if 'password' in resource or 'subscription' in resource else 'POST')

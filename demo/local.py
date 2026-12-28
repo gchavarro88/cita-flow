@@ -1,17 +1,14 @@
 """Isolated demonstration only. Run with Python 3.10+, Docker, Java 21+ and Node."""
 import base64
-import datetime as dt
 import http.client
 import json
 import os
 from pathlib import Path
-import random
 import secrets
 import socket
 import subprocess
 import sys
 import time
-from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT.parent / 'cita-flow-ui'
@@ -91,36 +88,8 @@ def setup():
 
 
 def seed():
-    today = dt.datetime.now(ZoneInfo('America/Bogota')).date()
-    first = max(today, dt.date(2026,12,1))
-    end = dt.date(2026,12,31)
-    rng = random.SystemRandom()
-    for offset in range((end-first).days+1):
-        date = (first+dt.timedelta(days=offset)).isoformat()
-        if request(PUBLIC+'closures?from='+date+'&to='+date):
-            continue
-        for employee, services in [(1,[1,2,3]),(2,[1,4]),(3,[1,2,3])]:
-            count = int(sql(f"""SELECT COUNT(*) FROM {TENANT}.appointment WHERE employee_id={employee}
-                AND DATE(starts-INTERVAL 5 HOUR)='{date}'"""))
-            for _ in range(max(0, (2 if date == today.isoformat() else 4)-count)):
-                service = rng.choice(services)
-                slots = request(PUBLIC+f'slots?serviceId={service}&employeeId={employee}&date={date}')
-                if not slots:
-                    continue
-                booking = dict(employeeId=employee,serviceId=service,start=rng.choice(slots)['start'])
-                request(PUBLIC+'appointments',dict(guest=dict(name='Demo',email='demo@example.test',
-                        whatsAppOptIn=False),booking=booking),expected=201)
-    sql(f"""USE {TENANT};
-        INSERT INTO scheduled_reminder(customer_id,recipient_name,destination,channel,subject,body,scheduled_at,
-            appointment_id,appointment_start,automatic_reminder)
-        SELECT c.id,c.name,c.email,'EMAIL','Recordatorio de prueba','Tu cita en Master Barber se acerca. Ejemplo sin envío.',
-            a.starts-INTERVAL 1 HOUR,a.id,a.starts,1 FROM appointment a JOIN customer c ON c.id=a.customer_id
-            WHERE a.starts > UTC_TIMESTAMP()+INTERVAL 1 HOUR AND NOT EXISTS
-            (SELECT 1 FROM scheduled_reminder r WHERE r.appointment_id=a.id)""")
-    print(sql(f"""USE {TENANT}; SELECT DATE(starts-INTERVAL 5 HOUR),e.name,COUNT(*) FROM appointment a
-        JOIN employee e ON e.id=a.employee_id GROUP BY 1,2 ORDER BY 1,2"""))
-    assert sql(f"""USE {TENANT}; SELECT COUNT(*) FROM appointment a JOIN appointment b
-        ON a.employee_id=b.employee_id AND a.id<b.id AND a.starts<b.ends AND b.starts<a.ends""") == '0'
+    import seed_local
+    seed_local.seed(True)
 
 
 def start():
@@ -161,7 +130,7 @@ def start():
     jar, = (ROOT/'target').glob('citaflow-*.jar')
     log = (STATE/'server.log').open('w')
     app = subprocess.Popen(['java','-jar',str(jar),'--server.address=127.0.0.1','--server.port=49187',
-        '--citaflow.demo.enabled=true','--citaflow.demo.origin='+ORIGIN,'--citaflow.auth.secure-session-cookie=false'],
+        '--citaflow.demo.enabled=true','--citaflow.demo.public-entry=true','--citaflow.demo.origin='+ORIGIN,'--citaflow.auth.secure-session-cookie=false'],
         cwd=STATE,env=env,stdout=log,stderr=subprocess.STDOUT)
     ui = None
     try:
@@ -173,7 +142,7 @@ def start():
           await preview({configFile:false,envFile:false,preview:{host:'127.0.0.1',port:5198,strictPort:true,
              headers:{'Referrer-Policy':'no-referrer','Cache-Control':'no-store',
                'Content-Security-Policy':"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"},
-             proxy:{'/api':{target:'http://127.0.0.1:49187',changeOrigin:true}}}})
+             proxy:{'/demo-api/':{target:'http://127.0.0.1:49187',rewrite:path=>path.slice(9)},'/api':{target:'http://127.0.0.1:49187',changeOrigin:true}}}})
         """],cwd=UI,env={'PATH':os.environ['PATH']},stdout=log,stderr=subprocess.STDOUT)
         time.sleep(2)
         if ui.poll() is not None:
@@ -200,24 +169,13 @@ if __name__ == '__main__':
             current = subprocess.check_output(['lsof','-nP','-t',f'-iTCP:{port}','-sTCP:LISTEN'],text=True)
             if current.strip()!=pid:
                 raise RuntimeError('Inicia la demo aislada primero')
-        value = json.loads((STATE/'private.json').read_text())['presenter']
-        cookies = []
-        session = request('auth/login',dict(email=EMAIL,password=value,role='SUPER_ADMIN'),cookies=cookies)
-        try:
-            invitation = request('platform/demo',{},session['accessToken'])
-        finally:
-            request('auth/logout?superAdmin=true',{},expected=204,cookies=cookies)
+        link = ORIGIN+'/?demo=true'
         if '--open' in sys.argv:
-            import re
-            if not re.fullmatch(re.escape(ORIGIN) + '/demo[.]html#[a-zA-Z0-9_-]{43}', invitation['link']):
-                raise RuntimeError('Enlace inesperado')
-            subprocess.run(['osascript','-'],input='open location "' + invitation['link'] + '"',
-                           text=True,check=True,stderr=subprocess.DEVNULL)
+            subprocess.run(['open',link],check=True)
             sys.exit(0)
-        pair = ('Master Barber · Administración de solo lectura (un uso, 24 horas)\n'+invitation['link']
-                +'\n\nReserva de prueba con datos ficticios\n'+ORIGIN+'/demo.html?company=master-barber')
+        pair = 'Master Barber · Administración de solo lectura\n'+link+'\nReserva con datos ficticios\n'+link+'&view=cliente'
         subprocess.run(['pbcopy'],input=pair,text=True,check=True)
-        print('Dos enlaces locales copiados. Solo funcionan en este Mac. Vencimiento UTC',invitation['expiresAt'])
+        print('Dos enlaces locales copiados. Solo funcionan en este Mac.')
     elif '--copy-password' in sys.argv:
         value = json.loads((STATE/'private.json').read_text())['presenter']
         subprocess.run(['pbcopy'],input=value,text=True,check=True)

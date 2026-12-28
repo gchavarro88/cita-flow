@@ -123,6 +123,27 @@ class DemoController {
                 AND company_id=(SELECT company_id FROM demo_instance WHERE account_id=?)
                 """).params(digest(input.code()), account).update() != 1) throw denied();
         sessions.revoke(cookie(request));
+        return begin(account);
+    }
+
+    // No tenant selector, credentials, commercial cookie or caller-supplied identity.
+    @PostMapping(value="/auth/demo/start", consumes=MediaType.APPLICATION_JSON_VALUE)
+    @Transactional(transactionManager="transactionManager", isolation=Isolation.READ_COMMITTED)
+    ResponseEntity<LocalLoginController.Session> start(HttpServletRequest request) {
+        demo.requirePublicOrigin(request);
+        lock();
+        long account = requireAccount();
+        String token = cookie(request);
+        var existing = sessions.find(token).filter(s -> DemoAccess.SUBJECT.equals(s.subject())
+                && DemoAccess.SLUG.equals(s.company()) && s.role()==LocalLoginController.Role.COMPANY_ADMIN);
+        if (existing.isPresent()) {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(issue(account, token, existing.get().expiresAt()));
+        }
+        return begin(account);
+    }
+
+    private ResponseEntity<LocalLoginController.Session> begin(long account) {
         var expires = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(LIFE);
         String token = sessions.create(account, LocalLoginController.Role.COMPANY_ADMIN, DemoAccess.SLUG, expires);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -160,6 +181,6 @@ class DemoController {
 
     private String cookie(String token, Duration age) {
         return ResponseCookie.from(COOKIE, token).httpOnly(true).sameSite("Strict")
-                .secure(demo.origin.startsWith("https:")).path("/api/v1/auth/demo").maxAge(age).build().toString();
+                .secure(demo.origin.startsWith("https:")).path("/demo-api/api/v1/auth/demo").maxAge(age).build().toString();
     }
 }
