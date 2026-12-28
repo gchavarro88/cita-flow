@@ -98,6 +98,13 @@ class BookingController {
 
     record Professional(long id, String name, String specialization) {}
 
+    @PostMapping(value="/auth/demo/reserve", consumes="application/json")
+    @ResponseStatus(HttpStatus.CREATED)
+    Reservation demoReservation(jakarta.servlet.http.HttpServletRequest http, @Valid @RequestBody GuestBooking request) {
+        demo.requirePublicOrigin(http);
+        return guestBooking(DemoAccess.SLUG, request);
+    }
+
     @PostMapping("/public/{slug}/appointments")
     @ResponseStatus(HttpStatus.CREATED)
     Reservation guestBooking(@PathVariable String slug, @Valid @RequestBody GuestBooking request) {

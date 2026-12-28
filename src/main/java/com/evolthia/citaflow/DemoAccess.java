@@ -19,20 +19,24 @@ class DemoAccess {
     static final String SUBJECT = "citaflow:demo:master-barber";
     static final String SLUG = "master-barber";
     private static final Pattern READ = Pattern.compile("/api/v1/companies/master-barber/"
-            + "(appointments(/report)?|employees(/[0-9]+/(schedule|services))?|customers|categories|services|profile|closures|subscription"
+            + "(appointments(/report)?|employees(/[0-9]+/(schedule|services))?|customers|categories|services|profile|closures"
             + "|reminders(/channels|/templates)?|appointment-email-templates)");
-    private static final Set<String> POST = Set.of("/api/v1/public/master-barber/appointments", "/api/v1/auth/login", "/api/v1/auth/session",
+    private static final Set<String> POST = Set.of("/api/v1/auth/demo/start", "/api/v1/auth/demo/reserve", "/api/v1/public/master-barber/appointments", "/api/v1/auth/login", "/api/v1/auth/session",
             "/api/v1/auth/logout", "/api/v1/auth/demo/exchange", "/api/v1/auth/demo/resume",
             "/api/v1/auth/demo/logout", "/api/v1/platform/demo", "/api/v1/platform/demo/revoke");
     private final JdbcClient db;
     private final TenantRegistry tenants;
+    private final DemoRateLimit limiter = new DemoRateLimit();
     final boolean enabled;
+    final boolean publicEntry;
     final String origin;
 
     DemoAccess(JdbcClient db, TenantRegistry tenants, @Value("${citaflow.demo.enabled:false}") boolean enabled,
+               @Value("${citaflow.demo.public-entry:false}") boolean publicEntry,
                @Value("${citaflow.demo.origin:}") String origin,
                @Value("${citaflow.auth.mode:local}") String mode,
                @Value("${CITAFLOW_WHATSAPP_BOOKING_ENABLED:false}") boolean whatsapp,
+               @Value("${CITAFLOW_WHATSAPP_REMINDER_ENABLED:false}") boolean whatsappReminder,
                @Value("${citaflow.renewals.enabled:false}") boolean renewals,
                @Value("${CITAFLOW_GRAPH_MAIL_ENABLED:false}") boolean graph,
                @Value("${SPRING_MAIL_HOST:}") String smtp) {
@@ -42,12 +46,20 @@ class DemoAccess {
             throw new IllegalArgumentException("Use a dedicated citaflow_demo database");
         }
         this.enabled = enabled;
-        if (enabled && (!mode.equals("local") || whatsapp || renewals || graph || !smtp.isBlank())) {
+        this.publicEntry = enabled && publicEntry;
+        if (enabled && (!mode.equals("local") || whatsapp || whatsappReminder || renewals || graph || !smtp.isBlank())) {
             throw new IllegalArgumentException("Demo requires local auth and all outbound notifications disabled");
         }
         this.origin = origin;
         if (this.enabled && !origin.matches("https://[a-zA-Z0-9.-]+(:[0-9]+)?|http://127[.]0[.]0[.]1:[0-9]+")) {
             throw new IllegalArgumentException("Demo requires a trusted HTTPS origin or loopback");
+        }
+    }
+
+    void requirePublicOrigin(HttpServletRequest request) {
+        if (!publicEntry || !origin.equals(request.getHeader("Origin"))
+                || (origin.startsWith("https:") && !request.isSecure())) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
         }
     }
 
@@ -90,6 +102,27 @@ class DemoAccess {
                 var auth = SecurityContextHolder.getContext().getAuthentication();
                 String path = req.getRequestURI();
                 boolean get = req.getMethod().equals("GET");
+                boolean start = path.equals("/api/v1/auth/demo/start");
+                boolean reserve = path.equals("/api/v1/auth/demo/reserve");
+                boolean publicLink = "1".equals(req.getHeader("X-CitaFlow-Demo"));
+                if ((publicLink || start || reserve) && !publicEntry) {
+                    res.setStatus(403);
+                    return;
+                }
+                if (enabled && path.startsWith("/api/v1/public/") && !path.startsWith("/api/v1/public/master-barber/")) {
+                    res.setStatus(403);
+                    return;
+                }
+                if (enabled && (start || reserve || path.equals("/api/v1/public/master-barber/appointments"))
+                        && !limiter.allow(req.getRemoteAddr(), !start, System.nanoTime())) {
+                    res.setHeader("Retry-After", "60");
+                    res.setStatus(429);
+                    return;
+                }
+                if (publicLink && get && path.startsWith("/api/v1/public/") && account() == null) {
+                    res.setStatus(403);
+                    return;
+                }
                 if (auth != null && auth.getPrincipal() instanceof Jwt jwt && SUBJECT.equals(jwt.getSubject())) {
                     if (!get || !READ.matcher(path).matches() || !SLUG.equals(jwt.getClaimAsString("company"))
                             || !"COMPANY_ADMIN".equals(jwt.getClaimAsString("role")) || account() == null) {
