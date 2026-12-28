@@ -10,7 +10,7 @@ if ! curl --silent --fail --max-time 2 http://127.0.0.1:5198/demo.html >/dev/nul
   trap 'kill -INT "$worker" 2>/dev/null || true' EXIT
   for i in {1..90}; do
     kill -0 "$worker" || exit 1
-    if curl --silent --fail http://127.0.0.1:5198/api/v1/public/master-barber/services | grep -q '"demo":true'; then
+    if curl --silent --fail http://127.0.0.1:5198/api/v1/public/master-barber/services | grep -q '"demo":false'; then
       sleep 3
       break
     fi

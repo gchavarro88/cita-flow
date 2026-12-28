@@ -101,6 +101,12 @@ class DemoAccess {
                     FilterChain chain) throws IOException, ServletException {
                 var auth = SecurityContextHolder.getContext().getAuthentication();
                 String path = req.getRequestURI();
+                // A viewer request cannot fall through to public booking or ordinary APIs.
+                if (!path.startsWith("/api/v1/showcase/") && (req.getHeader("X-CitaFlow-Showcase") != null
+                        || org.springframework.web.util.WebUtils.getCookie(req, ShowcaseController.COOKIE) != null)) {
+                    res.setStatus(403);
+                    return;
+                }
                 boolean get = req.getMethod().equals("GET");
                 boolean start = path.equals("/api/v1/auth/demo/start");
                 boolean reserve = path.equals("/api/v1/auth/demo/reserve");

@@ -17,6 +17,7 @@ ORIGIN = 'http://127.0.0.1:5198'
 TENANT = 'citaflow_tenant_master_barber'
 PUBLIC = 'public/master-barber/'
 EMAIL = 'presentador@example.test'
+LEGACY = '--legacy' in sys.argv
 os.umask(0o077)
 STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -71,7 +72,7 @@ def setup():
             INSERT INTO subscription(company_id,plan_code,expires_at_utc) VALUES (@c,'PREMIUM',UTC_TIMESTAMP()+INTERVAL 90 DAY);
             INSERT INTO demo_instance VALUES (@c,@a);
             COMMIT;""")
-    if not request(PUBLIC+'services').get('demo'):
+    if bool(request(PUBLIC+'services').get('demo')) != LEGACY:
         raise RuntimeError('Expected isolated demo server')
     sql('CREATE TABLE IF NOT EXISTS '+TENANT+'.synthetic_demo_only (id INT PRIMARY KEY)')
     if sql('SELECT COUNT(*) FROM '+TENANT+'.employee') == '0':
@@ -130,7 +131,9 @@ def start():
     jar, = (ROOT/'target').glob('citaflow-*.jar')
     log = (STATE/'server.log').open('w')
     app = subprocess.Popen(['java','-jar',str(jar),'--server.address=127.0.0.1','--server.port=49187',
-        '--citaflow.demo.enabled=true','--citaflow.demo.public-entry=true','--citaflow.demo.origin='+ORIGIN,'--citaflow.auth.secure-session-cookie=false'],
+        *(['--citaflow.demo.enabled=true','--citaflow.demo.origin='+ORIGIN] if LEGACY else
+          ['--citaflow.showcase.enabled=true','--citaflow.showcase.company-id=1','--citaflow.showcase.origin='+ORIGIN]),
+        '--citaflow.auth.secure-session-cookie=false'],
         cwd=STATE,env=env,stdout=log,stderr=subprocess.STDOUT)
     ui = None
     try:
@@ -149,7 +152,7 @@ def start():
             raise RuntimeError('Check server.log')
         setup()
         (STATE/'ports').write_text(str(app.pid)+' '+str(ui.pid))
-        print('Demo local disponible',ORIGIN+'/superadmin/',flush=True)
+        print('Demo local disponible',ORIGIN+('/superadmin/' if LEGACY else '/?demo=true'),flush=True)
         if '--seed' in sys.argv:
             seed()
         while app.poll() is None and ui.poll() is None:
@@ -173,9 +176,8 @@ if __name__ == '__main__':
         if '--open' in sys.argv:
             subprocess.run(['open',link],check=True)
             sys.exit(0)
-        pair = 'Master Barber · Administración de solo lectura\n'+link+'\nReserva con datos ficticios\n'+link+'&view=cliente'
-        subprocess.run(['pbcopy'],input=pair,text=True,check=True)
-        print('Dos enlaces locales copiados. Solo funcionan en este Mac.')
+        subprocess.run(['pbcopy'],input=link,text=True,check=True)
+        print('Enlace de consulta copiado. Solo funciona en este Mac.')
     elif '--copy-password' in sys.argv:
         value = json.loads((STATE/'private.json').read_text())['presenter']
         subprocess.run(['pbcopy'],input=value,text=True,check=True)
