@@ -32,15 +32,12 @@ Si el servidor ya está iniciado, usa `python3 demo/seed_local.py` para simular 
 `python3 demo/seed_local.py --apply` para aplicar al contenedor marcado. Ctrl+C en la terminal
 detiene solo la aplicación de prueba y conserva el contenedor.
 
-- Administración de solo lectura en http://127.0.0.1:5198/?demo=true
-- Cliente de prueba en http://127.0.0.1:5198/?demo=true&view=cliente
-
-Desde el repositorio backend, `python3 demo/local.py --open` abre la primera dirección y
-`python3 demo/local.py --copy-links` copia ambas. Solo funcionan en este Mac. El enlace es
-reutilizable. La sesión dura 30 minutos sin prórroga al recargar. Se usa una cookie HttpOnly
-SameSite Strict limitada a /demo-api/api/v1/auth/demo. El cliente puede crear una reserva
-de prueba con contactos sustituidos por el servidor. Comprueba su número en Agenda con
-Actualizar. Los prospectos comparten la misma agenda de ejemplos.
+Abre http://127.0.0.1:5198/?demo=true o usa `python3 demo/local.py --open`.
+`python3 demo/local.py --copy-links` copia únicamente ese enlace local. La reserva de
+prueba queda desactivada para evitar escrituras en la agenda. La base local de ensayo es
+sintética. En el entorno publicado se usará el tenant existente del mismo backend.
+El modo histórico de invitaciones se conserva solo para pruebas con `--legacy`.
+No se necesita la configuración de CADDY.md para esta versión.
 
 ## Lote para Master Barber existente
 
@@ -85,85 +82,60 @@ No vuelvas a ejecutar a ciegas si se pierde la conexión durante la confirmació
 
 ## Verificación técnica
 
-Usa una instancia de ensayo dedicada antes de repartir enlaces. `verify.py` revoca sesiones e invitaciones,
-prueba expiración, inactividad y permisos, y restaura la empresa de prueba. La prueba de Chrome agrega
-una reserva para el día siguiente y espera datos visibles en la semana actual. Requiere Playwright y Chrome.
+Después de compilar, usa Chrome, Docker con mysql:8.4 y Playwright. Ajusta NODE_PATH
+a la instalación de Playwright de tu Mac si cambia la ruta. Con el lanzador local
+activo en 5198, la prueba rápida abre la demo y verifica el menú y el cierre.
+La segunda prueba inicia un entorno desechable de dos empresas en el puerto 5199.
+No usa conexiones ni credenciales de AWS.
 
 ```sh
-cd ~/Documents/GitHub/cita-flow
-python3 demo/verify.py
-cd ../cita-flow-ui
-NODE_PATH="$HOME/.npm/_npx/e41f203b7505f1fb/node_modules" node tests/demo-public.cjs
+export NODE_PATH="$HOME/.npm/_npx/e41f203b7505f1fb/node_modules"
+cd ~/Documents/GitHub/cita-flow-ui
+node tests/demo-public.cjs
+cd ../cita-flow
+python3 -B src/test/python/onboarding.py --showcase
 ```
 
-## Publicación posterior
+## Publicación del visor en el backend existente
 
-1. Revisa ambos árboles y los cambios archivo por archivo. Conserva separados los dos stash de WhatsApp.
-   Excluye las credenciales, los binarios locales, las pruebas de presentación y los archivos de escritorio
-   del paquete web. Genera el JAR con Maven y el frontend con npm ci y npm run build. Publica solo el JAR
-   y el contenido de dist. No uses Vite Preview ni demo/local.py en Internet.
-2. Prueba primero en staging. Respalda el master, aplica Flyway master V8 y verifica que demo_instance
-   y demo_invitation estén vacías en instalaciones normales. No hay migraciones nuevas de tenant.
-   Despliega backend antes de frontend con CITAFLOW_DEMO_ENABLED=false en el entorno real.
-3. Crea una instalación **separada** para prospectos, detrás del mismo host HTTPS y sin conectividad a producción.
-   Usa MySQL independiente, master citaflow_demo y tenant citaflow_tenant_master_barber. Aplica Flyway master
-   V1 a V8 y tenant V1 a V14. Usa secretos, usuarios de BD de mínimo privilegio, credenciales del Super Admin
-   y clave de firma exclusivos. No copies datos ni copias de seguridad reales. Revisa la función setup de
-   local.py como referencia de los registros sintéticos. Aprovisiona el marcador synthetic_demo_only en la
-   base ficticia, la cuenta sin contraseña citaflow:demo:master-barber, su único rol COMPANY_ADMIN, la empresa
-   activa, la suscripción vigente y demo_instance. Verifica los datos manualmente antes de habilitar la demo.
-4. Configura exclusivamente en esa instalación CITAFLOW_AUTH_MODE=local, CITAFLOW_DEMO_ORIGIN con el origen
-   HTTPS exacto sin barra final, CITAFLOW_AUTH_SECURE_SESSION_COOKIE=true, CITAFLOW_GRAPH_MAIL_ENABLED=false,
-   CITAFLOW_WHATSAPP_BOOKING_ENABLED=false, CITAFLOW_WHATSAPP_REMINDER_ENABLED=false,
-   CITAFLOW_RENEWALS_ENABLED=false y SPRING_MAIL_HOST vacío. No instales tokens de proveedores. Bloquea
-   correo y mensajería salientes por red. Impide accesos externos al backend y a MySQL. El proxy debe
-   preservar Origin, terminar TLS y comunicar el esquema seguro a Spring solo desde proxies confiables.
-5. Mantén ambas opciones desactivadas en el backend comercial. Solo en el servicio aislado,
-   tras verificar los datos y bloquear salidas, añade estos argumentos al JAR de la demo.
+1. Revisar ambos PR y compilar el JAR y dist. Excluir archivos locales, binarios,
+   archivos de escritorio y los stash de WhatsApp. Desplegar primero el backend
+   con la opción de visor desactivada. No hay migración nueva ni se crea un usuario.
+   No ejecutar Seed90, local.py ni verify.py en el servidor.
+2. Verificar en master la asignación única de master-barber al ID 1 y a
+   citaflow_tenant_master_barber, estado activo, membresía vigente, America/Bogota
+   y COP. Verificar que solo se mostrarán datos de demostración. El enlace es público
+   y reutilizable. Cualquier visitante podrá ver horarios, servicios aprobados, precios,
+   importes, estados y estadísticas. Los alias de personas son seudónimos. Una fecha y
+   un servicio pueden permitir inferencias si alguien ya conoce una cita. No habilitar
+   el visor si hay citas cuya exposición no está autorizada.
+3. En ensayo validar que el proxy HTTPS remite /api/* al backend actual y conserva
+   Origin. Spring debe reconocer HTTPS detrás del proxy. Confiar únicamente en el proxy
+   local, que debe sobrescribir las cabeceras reenviadas e impedir acceso directo a Java.
+   Verificar la dirección del cliente para el límite por IP y excluir /api/v1/showcase/*
+   del caché. No registrar cookies ni respuestas. No se requiere /demo-api ni otro DNS.
+4. Usar estas propiedades del mismo servicio, sustituyendo el origen exacto y el ID
+   verificado en ensayo. Para la publicación prevista son las siguientes.
 
-```sh
---citaflow.demo.enabled=true --citaflow.demo.public-entry=true --citaflow.demo.origin=https://citaflow.evolthia.com --server.forward-headers-strategy=framework
+```properties
+citaflow.demo.enabled=false
+citaflow.demo.public-entry=false
+citaflow.showcase.enabled=true
+citaflow.showcase.company-id=1
+citaflow.showcase.origin=https://citaflow.evolthia.com
 ```
 
-6. En el host actual sirve demo.html sin analítica para el parámetro demo. Mantén el resto
-   de la navegación y /api/ en su destino actual. El ejemplo Nginx requiere definir el upstream
-   citaflow_demo_backend en la red privada. Configura límites por IP del cliente en el ingreso
-   y excluye las rutas de demo del caché. No registres cookies, cuerpos ni autorización.
-   Configura real_ip solo para balanceadores de confianza. No permitas acceso directo al upstream.
-
-```nginx
-# Dentro de location = /, antes del manejo habitual de la SPA
-if ($arg_demo = true) { rewrite ^ /demo.html last; }
-
-# Dentro de server
-location = /demo.html {
-    add_header Cache-Control "no-store" always;
-    add_header Referrer-Policy "no-referrer" always;
-    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" always;
-    try_files /demo.html =404;
-}
-location ^~ /demo-api/ {
-    if ($uri !~ "^/demo-api/api/v1/(auth/demo/(start|resume|logout|reserve)|companies/master-barber/[a-z0-9/-]+|public/master-barber/(services|professionals|slots|availability|closures|theme|reviews))$") { return 403; }
-    proxy_set_header Host $host;
-    proxy_set_header Forwarded "";
-    proxy_set_header X-Forwarded-Prefix "";
-    proxy_set_header X-Forwarded-Host $host;
-    proxy_set_header X-Forwarded-Port 443;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-CitaFlow-Demo 1;
-    add_header Cache-Control "no-store" always;
-    proxy_pass http://citaflow_demo_backend/;
-}
-```
-
-7. Valida nginx -t y prueba en staging con el origen correspondiente. Comprueba en Chrome
-   móvil y escritorio los enlaces, ausencia de solicitudes comerciales, sesión independiente,
-   denegación de Suscripciones, escrituras y otros tenants, y reserva visible sin envíos.
-   Comprueba también login y reserva normales. Los límites de respaldo por minuto por instancia
-   son 20 inicios y 8 reservas por IP, 600 operaciones combinadas en total.
-   Solo tras esas comprobaciones comparte https://citaflow.evolthia.com/?demo=true y
-   https://citaflow.evolthia.com/?demo=true&view=cliente . No hace falta otro DNS.
-8. Para retirar el acceso bloquea /demo-api/ en el proxy y detén el backend aislado.
-   Revocar sesiones no inutiliza un enlace público reutilizable. Ante una regresión revierte
-   los artefactos conservando las tablas aditivas y el historial Flyway.
+5. Publicar el contenido de dist del mismo cambio y renovar el caché del HTML.
+   Abrir https://citaflow.evolthia.com/?demo=true en una ventana privada. Verificar
+   POST /api/v1/showcase/start con JSON vacío y cabecera X-CitaFlow-Showcase 1,
+   respuesta DEMO_VIEWER sin JWT, cookie cf_showcase HttpOnly Secure SameSite Strict
+   exclusiva de /api/v1/showcase y GET /api/v1/showcase/snapshot. La respuesta no
+   contiene cuentas, nombres personales, teléfonos, correos, mensajes ni plantillas.
+   Verificar Agenda, Dashboard, Reportes, Recordatorios y ausencia de Suscripciones.
+   Cerrar sesión y comprobar que la cookie anterior ya no obtiene datos. Comprobar el
+   login habitual y que la agenda sigue sin cambios. Nunca probar una reserva real.
+6. Las sesiones caducan a los 30 minutos y residen solo en memoria. Un reinicio
+   las revoca. En varias réplicas se necesita afinidad de sesión. Cada inicio y lectura
+   tiene un límite por IP de 20 por minuto por proceso. La vista se actualiza al volver
+   a la pestaña, cada minuto y con Actualizar. Para retirar la demo, desactivar
+   citaflow.showcase.enabled y reiniciar el servicio. No activar la bandera histórica.

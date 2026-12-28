@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -98,6 +99,7 @@ def wait(check):
     raise TimeoutError()
 
 
+showcase = '--showcase' in sys.argv
 password = secrets.token_hex(20)
 jar, = Path('target').glob('citaflow-*.jar')
 container = docker('run', '--pull=never', '--rm', '-d', '-p', '127.0.0.1::3306',
@@ -111,14 +113,16 @@ try:
                CITAFLOW_MASTER_URL=f'jdbc:mysql://{host}/guide_test?sslMode=REQUIRED',
                CITAFLOW_AUTH_SIGNING_KEY=base64.b64encode(secrets.token_bytes(32)).decode(),
                CITAFLOW_SUPER_ADMIN_EMAIL='root@example.test', CITAFLOW_SUPER_ADMIN_PASSWORD=password)
-    for slug in ('alpha', 'beta'):
+    for slug in (('master_barber', 'beta') if showcase else ('alpha', 'beta')):
         for key, value in [('host', host), ('user', 'root'), ('password', password), ('ssl-mode', 'REQUIRED'),
                            ('migration-user', 'root'), ('migration-password', password)]:
             env[f'citaflow.tenants.citaflow_tenant_{slug}.{key}'] = value
     with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as log:
         app = subprocess.Popen(['java', '-jar', str(jar.resolve()), '--server.address=127.0.0.1',
                                 '--server.port=0', '--citaflow.auth.secure-session-cookie=false',
-                                '--citaflow.reminders.poll-ms=3600000'], env=env, cwd=folder,
+                                '--citaflow.reminders.poll-ms=3600000',
+                                *(['--citaflow.showcase.enabled=true','--citaflow.showcase.company-id=1',
+                                   '--citaflow.showcase.origin=http://127.0.0.1:5199'] if showcase else [])], env=env, cwd=folder,
                                stdout=log, stderr=subprocess.STDOUT)
 
         def logs():
@@ -128,7 +132,11 @@ try:
             wait(lambda: app.poll() is not None or 'Started CitaFlowApplication' in logs())
             port = int(re.search(r'Tomcat started on port (\d+)', logs())[1])
             wait(lambda: sql('SELECT COUNT(*) FROM local_credential') == '1')
-            exercise()
+            if showcase:
+                from showcase import verify
+                verify(call, login, sql, port, password)
+            else:
+                exercise()
         except Exception:
             print('\n'.join(line[:250] for line in logs().splitlines() if 'ERROR' in line or 'Caused by' in line)[-1300:])
             raise
