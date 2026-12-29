@@ -256,3 +256,13 @@ intentos, y existe una espera de dos minutos por cuenta antes de solicitar otro.
 revoca las sesiones de esa identidad en todas sus empresas; Super Admin queda excluido.
 Los códigos y enlaces no se registran en logs ni se almacenan en texto plano en la base de datos.
 El backend debe desplegarse antes que el frontend (migración master V9).
+
+### Recordatorios de citas con plantilla Utility (cuenta anterior)
+
+Con el remitente que dispone de la plantilla aprobada `citaflow_recordatorio_reserva_v2`,
+configura `CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE=citaflow_recordatorio_reserva_v2`.
+Para recordatorios asociados a citas existentes se usan seis parámetros posicionales: cliente,
+empresa, fecha local, hora local, servicio y número de cita. No se envía encabezado ni botones.
+La reserva y los recordatorios generales sin cita mantienen sus plantillas previas; no se
+utiliza una plantilla Utility de cita para comunicaciones sin una cita real. El correo conserva
+la plantilla personalizada. Una respuesta HTTP exitosa de Meta confirma aceptación, no entrega.

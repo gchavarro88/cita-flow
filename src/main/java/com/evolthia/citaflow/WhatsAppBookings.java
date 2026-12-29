@@ -61,6 +61,7 @@ class WhatsAppBookings {
     private final boolean reminderEnabled;
     private final String reminderTemplate;
     private final String reminderLanguage;
+    private final String appointmentReminderTemplate;
     private final String reminderImageUrl;
     private final byte[] signingKey;
     private final URI messagesUri;
@@ -79,7 +80,8 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_ENABLED:false}") boolean reminderEnabled,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_LANGUAGE:${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}}") String reminderLanguage,
-                     @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:}") String reminderImageUrl) {
+                     @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:}") String reminderImageUrl,
+                     @Value("${CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE:}") String appointmentReminderTemplate) {
         this.tenants = tenants;
         this.platform = platform;
         this.json = json;
@@ -90,6 +92,7 @@ class WhatsAppBookings {
         this.language = language;
         this.reminderTemplate = reminderTemplate;
         this.reminderLanguage = reminderLanguage;
+        this.appointmentReminderTemplate = appointmentReminderTemplate.strip();
         // The v1 reminder has different approved components in the two WABAs.
         // Selecting the legacy booking template selects its compatible reminder format.
         String configuredImage = reminderImageUrl.strip();
@@ -127,6 +130,30 @@ class WhatsAppBookings {
         if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
         if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
         return post(reminderPayload(recipient, body));
+    }
+
+    boolean appointmentReminderConfigured() {
+        return reminderEnabled && "citaflow_recordatorio_reserva_v2".equals(appointmentReminderTemplate);
+    }
+
+    Optional<String> sendAppointmentReminder(String phone, Company company, long id,
+                                              String customer, String service, Instant start) {
+        String recipient = internationalNumber(phone);
+        if (!appointmentReminderConfigured()) return Optional.of("La plantilla de recordatorio de cita no está configurada");
+        if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
+        return post(appointmentReminderPayload(recipient, company, id, customer, service, start));
+    }
+
+    Map<String, Object> appointmentReminderPayload(String recipient, Company company, long id,
+                                                    String customer, String service, Instant start) {
+        var local = start.atZone(java.time.ZoneId.of(company.zone()));
+        var date = java.time.format.DateTimeFormatter.ofPattern("d 'de' MMMM 'de' uuuu", java.util.Locale.forLanguageTag("es-CO"));
+        var time = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+        var parameters = List.of(customer, company.name(), date.format(local), time.format(local),
+                service, Long.toString(id)).stream().map(WhatsAppBookings::textParameter).toList();
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", appointmentReminderTemplate, "language", Map.of("code", reminderLanguage),
+                        "components", List.of(Map.of("type", "body", "parameters", parameters))));
     }
 
     Map<String, Object> reminderPayload(String recipient, String body) {
