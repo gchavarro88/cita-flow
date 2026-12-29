@@ -61,4 +61,52 @@ class WhatsAppTemplatesTest {
         assertEquals(1, params.size());
         assertEquals("Hola, Ana. Tu cita es mañana.", params.get(0).path("text").asText());
     }
+
+    private WhatsAppBookings legacy(String secret, String image) {
+        return new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_agendada_v1", "es_CO", secret, true,
+                "citaflow_recordatorio_cita_v1", "es_CO", image);
+    }
+
+    @Test void legacyBookingUsesEightParametersAndSixSignedQuickReplies() throws Exception {
+        var service = legacy("unit-test-only-secret", "");
+        var company = new PlatformController.Company(1L, "master-barber", "Master Barber",
+                "America/Bogota", "COP", "tenant_test", true);
+        var appointment = new WhatsAppBookings.Appointment("Ana", "ana@example.com", "573001234567",
+                "Daniel", Instant.parse("2026-12-24T21:30:00Z"), Instant.parse("2026-12-24T22:30:00Z"));
+        var template = json.valueToTree(service.bookingPayload(company, 50L, "573001234567", appointment)).path("template");
+        assertEquals("citaflow_reserva_agendada_v1", template.path("name").asText());
+        var components = template.path("components");
+        assertEquals(7, components.size());
+        assertEquals(8, components.get(0).path("parameters").size());
+        assertEquals("Master Barber", components.get(0).path("parameters").get(7).path("text").asText());
+        var actions = List.of("CONFIRM", "RESCHEDULE", "CANCEL", "GOOGLE", "MICROSOFT", "CALENDAR");
+        for (int i = 0; i < actions.size(); i++) {
+            var button = components.get(i + 1);
+            assertEquals("quick_reply", button.path("sub_type").asText());
+            assertEquals(Integer.toString(i), button.path("index").asText());
+            String action = "master-barber:50:" + actions.get(i);
+            var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec("unit-test-only-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            String signature = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    mac.doFinal(("citaflow:booking-button:" + action + ":573001234567").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            assertEquals(action + ":" + signature, button.path("parameters").get(0).path("payload").asText());
+        }
+    }
+
+    @Test void legacyReminderUsesImageAndOneBodyParameter() {
+        var service = legacy("unit-test-only-secret", "");
+        var components = json.valueToTree(service.reminderPayload("573001234567", "Hola, Ana.")).path("template").path("components");
+        assertTrue(service.remindersConfigured());
+        assertEquals(2, components.size());
+        assertEquals("header", components.get(0).path("type").asText());
+        assertEquals("https://citaflow.evolthia.com/api/v1/public/branding/whatsapp-reminder.png",
+                components.get(0).path("parameters").get(0).path("image").path("link").asText());
+        assertEquals("body", components.get(1).path("type").asText());
+        assertEquals(1, components.get(1).path("parameters").size());
+    }
+
+    @Test void legacyModeRequiresAppSecretForSignedButtons() {
+        assertFalse(legacy("", "").remindersConfigured());
+    }
 }

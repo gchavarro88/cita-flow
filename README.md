@@ -85,9 +85,12 @@ Espera la aprobación antes de cambiar el entorno privado del backend. Configura
 `CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v2`,
 `CITAFLOW_WHATSAPP_BOOKING_LANGUAGE=es_CO` y las credenciales indicadas en `.env.example`.
 Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` solo con la plantilla aprobada.
-Si el entorno fija explícitamente `citaflow_reserva_agendada_v1`, los nuevos avisos de reserva
-quedan en pausa hasta configurar la nueva plantilla. Conserva el webhook de mensajes para
-las respuestas de reservas antiguas. Los recordatorios mantienen su propia plantilla.
+Para usar temporalmente la cuenta anterior, configura en el entorno privado el remitente, token,
+secreto de aplicación y token de verificación de esa cuenta junto con
+`CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v1`. En este modo se envían
+ocho variables y seis botones de respuesta rápida firmados; verifica el webhook de la cuenta
+anterior. El recordatorio v1 incluye su encabezado de imagen (logo público por defecto).
+Para volver a la nueva cuenta restaura sus credenciales y selecciona v2. Nunca publiques tokens.
 
 La plantilla aprobada `citaflow_recordatorio_cita_v1` usa **Español (Colombia)** (`es_CO`),
 una sola variable posicional `{{1}}` en el cuerpo y ningún encabezado, imagen, pie ni botón:
@@ -101,8 +104,8 @@ No necesitas responder este mensaje 🟢
 
 La variable recibe el cuerpo del recordatorio convertido en una línea de hasta 950 caracteres.
 La plantilla actual está clasificada por Meta como Marketing; verifica sus condiciones y tarifas
-antes de habilitar envíos externos. Esta plantilla siempre se envía sin encabezado, aunque quede
-una URL de imagen de la cuenta anterior. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
+antes de habilitar envíos externos. En modo v2 esta plantilla se envía sin encabezado, aunque quede
+una URL de imagen de la cuenta anterior; en modo v1 se incluye el encabezado aprobado. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
 otras plantillas previamente aprobadas con encabezado de imagen.
 Configura `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE=es_CO` y activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true`
 cuando la cuenta y las pruebas estén listas. El nuevo remitente tiene Phone Number ID `1566311883228072`.
