@@ -2,6 +2,9 @@ package com.evolthia.citaflow;
 
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.annotation.PreDestroy;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
@@ -28,6 +31,31 @@ class TenantRegistry {
     synchronized TenantDatabase database(String name) {
         TenantProvisioner.validateName(name);
         return databases.computeIfAbsent(name, this::connect);
+    }
+
+    // A platform metrics read must not create a tenant pool or run Flyway.
+    long appointmentCount(String name) {
+        TenantProvisioner.validateName(name);
+        var settings = settings(name);
+        try (var connection = DriverManager.getConnection(
+                settings.url() + "&connectTimeout=3000&socketTimeout=4000",
+                settings.application().username(), settings.application().password())) {
+            connection.setReadOnly(true);
+            return countAppointments(connection);
+        } catch (SQLException error) {
+            // Do not expose connection details or misrepresent an unavailable database as empty.
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Appointment count unavailable");
+        }
+    }
+
+    static long countAppointments(Connection connection) throws SQLException {
+        try (var statement = connection.prepareStatement("SELECT COUNT(*) FROM appointment")) {
+            statement.setQueryTimeout(3);
+            try (var result = statement.executeQuery()) {
+                result.next();
+                return result.getLong(1);
+            }
+        }
     }
 
     void provisionAndMigrate(String name) {
