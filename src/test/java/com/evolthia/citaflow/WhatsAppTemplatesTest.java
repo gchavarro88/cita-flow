@@ -13,7 +13,7 @@ class WhatsAppTemplatesTest {
         // No live transport: only inspect the constructed payload and config.
         return new WhatsAppBookings(null, null, json, true, "v25.0", "1566311883228072",
                 "dummy-token", "citaflow_reserva_agendada_v2", "es_CO", "", true,
-                reminderTemplate, "es_CO", image);
+                reminderTemplate, "es_CO", image, "");
     }
 
     @Test void bookingUsesElevenPositionalBodyParametersAndNoButtons() {
@@ -65,7 +65,7 @@ class WhatsAppTemplatesTest {
     private WhatsAppBookings legacy(String secret, String image) {
         return new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_agendada_v1", "es_CO", secret, true,
-                "citaflow_recordatorio_cita_v1", "es_CO", image);
+                "citaflow_recordatorio_cita_v1", "es_CO", image, "");
     }
 
     @Test void legacyBookingUsesEightParametersAndSixSignedQuickReplies() throws Exception {
@@ -104,6 +104,37 @@ class WhatsAppTemplatesTest {
                 components.get(0).path("parameters").get(0).path("image").path("link").asText());
         assertEquals("body", components.get(1).path("type").asText());
         assertEquals(1, components.get(1).path("parameters").size());
+    }
+
+    @Test void approvedUtilityReminderHasSixBodyFieldsAndLeavesBookingAndGeneralReminderIntact() {
+        var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_agendada_v1", "es_CO", "unit-test-only-secret", true,
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2");
+        var company = new PlatformController.Company(1L, "master-barber", "Master Barber",
+                "America/Bogota", "COP", "tenant_test", true);
+        var start = Instant.parse("2026-12-30T15:00:00Z");
+        assertTrue(service.appointmentReminderConfigured());
+        var payload = json.valueToTree(service.appointmentReminderPayload("573001234567", company, 181L,
+                "Ana", "Corte de cabello", start));
+        var template = payload.path("template");
+        assertEquals("citaflow_recordatorio_reserva_v2", template.path("name").asText());
+        assertEquals("es_CO", template.path("language").path("code").asText());
+        assertEquals(1, template.path("components").size());
+        var body = template.path("components").get(0);
+        assertEquals("body", body.path("type").asText());
+        var parameters = body.path("parameters");
+        assertEquals(6, parameters.size());
+        var expected = List.of("Ana", "Master Barber", "30 de diciembre de 2026", "10:00", "Corte de cabello", "181");
+        for (int i = 0; i < expected.size(); i++) assertEquals(expected.get(i), parameters.get(i).path("text").asText());
+        var booking = new WhatsAppBookings.Appointment("Ana", "ana@example.com", "573001234567",
+                "Daniel", start, start.plusSeconds(3600));
+        var existing = json.valueToTree(service.bookingPayload(company, 181L, "573001234567", booking)).path("template");
+        assertEquals("citaflow_reserva_agendada_v1", existing.path("name").asText());
+        assertEquals(7, existing.path("components").size());
+        var general = json.valueToTree(service.reminderPayload("573001234567", "General")).path("template");
+        assertEquals("citaflow_recordatorio_cita_v1", general.path("name").asText());
+        assertEquals(2, general.path("components").size());
+        assertFalse(legacy("unit-test-only-secret", "").appointmentReminderConfigured());
     }
 
     @Test void legacyModeRequiresAppSecretForSignedButtons() {
