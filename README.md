@@ -90,6 +90,12 @@ secreto de aplicación y token de verificación de esa cuenta junto con
 `CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v1`. En este modo se envían
 ocho variables y seis botones de respuesta rápida firmados; verifica el webhook de la cuenta
 anterior. El recordatorio v1 incluye su encabezado de imagen (logo público por defecto).
+En la cuenta anterior también está aprobada la plantilla Utility `citaflow_reserva_enlaces_v3`
+(es_CO, 11 variables posicionales, sin botones ni encabezado). Selecciona ese nombre para usar
+los tres enlaces directos, sin cambiar el remitente ni las credenciales de la cuenta anterior.
+Conserva el secreto de aplicación para atender las respuestas de botones ya enviados.
+Los recordatorios general y de cita conservan sus formatos. Para volver al modo anterior,
+restaura solo `CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v1`.
 Para volver a la nueva cuenta restaura sus credenciales y selecciona v2. Nunca publiques tokens.
 
 La plantilla aprobada `citaflow_recordatorio_cita_v1` usa **Español (Colombia)** (`es_CO`),
@@ -105,7 +111,7 @@ No necesitas responder este mensaje 🟢
 La variable recibe el cuerpo del recordatorio convertido en una línea de hasta 950 caracteres.
 La plantilla actual está clasificada por Meta como Marketing; verifica sus condiciones y tarifas
 antes de habilitar envíos externos. En modo v2 esta plantilla se envía sin encabezado, aunque quede
-una URL de imagen de la cuenta anterior; en modo v1 se incluye el encabezado aprobado. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
+una URL de imagen de la cuenta anterior; en modo v1 o enlaces_v3 se incluye el encabezado aprobado. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
 otras plantillas previamente aprobadas con encabezado de imagen.
 Configura `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE=es_CO` y activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true`
 cuando la cuenta y las pruebas estén listas. El nuevo remitente tiene Phone Number ID `1566311883228072`.

@@ -41,6 +41,7 @@ class WhatsAppBookings {
     static final String REMINDER_IMAGE_PATH = "/api/v1/public/branding/whatsapp-reminder.png";
     private static final String DEFAULT_REMINDER_IMAGE = "https://citaflow.evolthia.com" + REMINDER_IMAGE_PATH;
     private static final String LEGACY_BOOKING_TEMPLATE = "citaflow_reserva_agendada_v1";
+    private static final String LINK_BOOKING_TEMPLATE = "citaflow_reserva_enlaces_v3";
     private static final List<Kind> LEGACY_BUTTONS = List.of(
             Kind.CONFIRM, Kind.RESCHEDULE, Kind.CANCEL, Kind.GOOGLE, Kind.MICROSOFT, Kind.CALENDAR);
 
@@ -94,15 +95,17 @@ class WhatsAppBookings {
         this.reminderLanguage = reminderLanguage;
         this.appointmentReminderTemplate = appointmentReminderTemplate.strip();
         // The v1 reminder has different approved components in the two WABAs.
-        // Selecting the legacy booking template selects its compatible reminder format.
+        // Both approved reservation templates in the original WABA use the image reminder.
+        // The v2 reservation belongs to the newer WABA, whose reminder has no header.
+        boolean oldAccountFormat = legacyBooking || LINK_BOOKING_TEMPLATE.equals(template);
         String configuredImage = reminderImageUrl.strip();
         this.reminderImageUrl = "citaflow_recordatorio_cita_v1".equals(reminderTemplate)
-                ? (legacyBooking ? (configuredImage.isEmpty() ? DEFAULT_REMINDER_IMAGE : configuredImage) : "")
+                ? (oldAccountFormat ? (configuredImage.isEmpty() ? DEFAULT_REMINDER_IMAGE : configuredImage) : "")
                 : configuredImage;
         this.signingKey = appSecret.getBytes(StandardCharsets.UTF_8);
         this.enabled = enabled && version.matches("v[0-9]+\\.[0-9]+") && senderId.matches("[0-9]+")
                 && !accessToken.isBlank() && !template.isBlank() && !language.isBlank()
-                && (!legacyBooking || !appSecret.isBlank());
+                && (!oldAccountFormat || !appSecret.isBlank());
         this.messagesUri = this.enabled
                 ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
         this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank() && !reminderLanguage.isBlank();

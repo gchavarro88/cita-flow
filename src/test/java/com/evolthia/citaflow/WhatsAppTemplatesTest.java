@@ -137,6 +137,54 @@ class WhatsAppTemplatesTest {
         assertFalse(legacy("unit-test-only-secret", "").appointmentReminderConfigured());
     }
 
+    @Test void approvedReservationLinksKeepBothRemindersAndLegacyReplySupport() {
+        var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "unit-test-only-secret", true,
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2");
+        var company = new PlatformController.Company(1L, "master-barber", "Master Barber",
+                "America/Bogota", "COP", "tenant_test", true);
+        var start = Instant.parse("2026-12-30T15:00:00Z");
+        var appointment = new WhatsAppBookings.Appointment("Ana", "ana@example.com", "573001234567",
+                "Daniel", start, start.plusSeconds(3600));
+        var template = json.valueToTree(service.bookingPayload(company, 50L, "573001234567", appointment)).path("template");
+        assertEquals("citaflow_reserva_enlaces_v3", template.path("name").asText());
+        assertEquals("es_CO", template.path("language").path("code").asText());
+        assertEquals(1, template.path("components").size());
+        var params = template.path("components").get(0).path("parameters");
+        assertEquals(11, params.size());
+        var expected = List.of("Ana", "Master Barber", "Daniel", "50", "miércoles 30 de diciembre de 2026",
+                "10:00 a 11:00", "America/Bogota",
+                "https://citaflow.evolthia.com/?company=master-barber#manage&number=50&email=ana%40example.com&action=CONFIRM",
+                "https://citaflow.evolthia.com/?company=master-barber#manage&number=50&email=ana%40example.com&action=CANCEL",
+                "https://citaflow.evolthia.com/?company=master-barber#manage&number=50&email=ana%40example.com&action=RESCHEDULE",
+                "Master Barber");
+        for (int i = 0; i < expected.size(); i++) assertEquals(expected.get(i), params.get(i).path("text").asText());
+        var general = json.valueToTree(service.reminderPayload("573001234567", "General")).path("template");
+        assertEquals("citaflow_recordatorio_cita_v1", general.path("name").asText());
+        assertEquals(2, general.path("components").size());
+        assertEquals("header", general.path("components").get(0).path("type").asText());
+        assertEquals("https://citaflow.evolthia.com/api/v1/public/branding/whatsapp-reminder.png",
+                general.path("components").get(0).path("parameters").get(0).path("image").path("link").asText());
+        assertTrue(service.appointmentReminderConfigured());
+        var utility = json.valueToTree(service.appointmentReminderPayload("573001234567", company, 50L,
+                "Ana", "Consulta", start)).path("template");
+        assertEquals("citaflow_recordatorio_reserva_v2", utility.path("name").asText());
+        assertEquals(1, utility.path("components").size());
+        assertEquals(6, utility.path("components").get(0).path("parameters").size());
+    }
+
+    @Test void newLinksOnOldAccountRetainCustomReminderImageAndRequireSecret() {
+        var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "unit-test-only-secret", true,
+                "citaflow_recordatorio_cita_v1", "es_CO", "https://example.com/old.png", "");
+        var components = json.valueToTree(service.reminderPayload("573001234567", "General")).path("template").path("components");
+        assertEquals("https://example.com/old.png", components.get(0).path("parameters").get(0).path("image").path("link").asText());
+        var missingSecret = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "", true,
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "");
+        assertFalse(missingSecret.remindersConfigured());
+    }
+
     @Test void legacyModeRequiresAppSecretForSignedButtons() {
         assertFalse(legacy("", "").remindersConfigured());
     }
