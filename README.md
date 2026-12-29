@@ -48,18 +48,19 @@ configura `SPRING_MAIL_PASSWORD` y las variables del proveedor indicadas en `.en
 
 ### WhatsApp para reservas del portal público
 
-Aplica `citaflow-ui-whatsapp-reservas.patch` en el repositorio del portal. El formulario envía
-`guest.whatsAppOptIn` cuando el cliente marca la casilla de WhatsApp. El sistema
-guarda la reserva primero y envía la notificación al celular internacional que el cliente
-indicó, además del correo.
+El portal envía `guest.whatsAppOptIn` cuando el cliente acepta recibir WhatsApp. El aviso
+se prepara después de guardar la cita y se dirige al número internacional autorizado.
 
-En WhatsApp Manager crea una plantilla **Utility** llamada `citaflow_reserva_agendada_v1` con
-idioma **Español (Colombia)** (`es_CO`), variables posicionales y este cuerpo:
+En WhatsApp Manager crea una plantilla **Utility** llamada `citaflow_reserva_agendada_v2`
+en **Español (Colombia)** (`es_CO`), sin encabezado, pie ni botones. Usa variables posicionales
+y copia este cuerpo exacto.
 
 ```text
 Hola, {{1}}:
 
-Registramos tu reserva. Está pendiente de confirmación.
+Tu reserva está pendiente de confirmación. Puedes gestionarla mediante los siguientes enlaces.
+
+Datos de la reserva:
 
 Empresa: {{2}}
 Profesional: {{3}}
@@ -67,33 +68,47 @@ Cita: #{{4}}
 Día: {{5}}
 Horario: {{6}} ({{7}})
 
-Recuerda llegar 10 minutos antes de tu cita.
+Para confirmar click aquí: {{8}}
+Para cancelar click aquí: {{9}}
+Para reprogramar click aquí: {{10}}
 
-Que tengas un excelente resto del día.
-
-Equipo de {{8}}.
+Desde {{11}} te recordamos llegar 10 minutos antes de tu cita.
 ```
 
-Ejemplos de variables en orden: Ana, Master Barber, Daniel, 123, lunes 21 de diciembre de 2026,
-15:00 a 15:30, America/Bogota, Master Barber. Agrega seis botones de respuesta rápida en este orden:
-**Confirmar cita**, **Reprogramar cita**, **Cancelar cita**, **Google**, **Microsoft** y
-**Apple Calendar / iPhone**. El webhook devuelve el enlace correspondiente al pulsarlos.
-La plantilla sigue el correo predeterminado. Los cambios de redacción del correo requieren
-actualizar la plantilla de WhatsApp y obtener su aprobación.
+Las variables 1 a 7 corresponden al cliente, empresa, profesional, número, día, horario y zona horaria.
+Las variables 8, 9 y 10 reciben las URL completas de confirmación, cancelación y reprogramación,
+en ese orden. La variable 11 repite la empresa. Para la revisión de Meta utiliza ejemplos ficticios.
+Las URL incluyen el correo y el número en el fragmento privado del navegador. Evita compartirlas
+o registrarlas en logs. Abrir un enlace prepara el formulario y requiere una acción explícita.
 
-Suscribe el webhook a `messages`. En el entorno privado del backend configura las variables
-`CITAFLOW_WHATSAPP_*` de `.env.example` con el número remitente habilitado y el token de acceso
-de Meta. Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` tras aprobar la plantilla. Prueba
-una reserva en el portal, marca WhatsApp y verifica la recepción de ambos avisos y los botones.
+Espera la aprobación antes de cambiar el entorno privado del backend. Configura
+`CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v2`,
+`CITAFLOW_WHATSAPP_BOOKING_LANGUAGE=es_CO` y las credenciales indicadas en `.env.example`.
+Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` solo con la plantilla aprobada.
+Si el entorno fija explícitamente `citaflow_reserva_agendada_v1`, los nuevos avisos de reserva
+quedan en pausa hasta configurar la nueva plantilla. Conserva el webhook de mensajes para
+las respuestas de reservas antiguas. Los recordatorios mantienen su propia plantilla.
 
-Para habilitar los recordatorios por WhatsApp, aprueba en la cuenta del remitente la plantilla
-`citaflow_recordatorio_cita_v1` con un encabezado de imagen y una variable posicional `{{1}}` en el cuerpo.
-Si el idioma aprobado difiere del idioma de reservas, configúralo en `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE`.
-El encabezado usa el logo público de CitaFlow por defecto. Configura `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL`
-para usar otra imagen HTTPS pública. Si la plantilla aprobada es solo de texto, define esa variable como vacía.
-Por ejemplo: «Recordatorio de CitaFlow: {{1}} Gracias por tu atención.»
-La variable recibe el cuerpo del correo convertido en una línea de hasta 950 caracteres.
-Activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true` en el backend después de la aprobación.
+La plantilla aprobada `citaflow_recordatorio_cita_v1` usa **Español (Colombia)** (`es_CO`),
+una sola variable posicional `{{1}}` en el cuerpo y ningún encabezado, imagen, pie ni botón:
+
+```text
+*Recordatorio de CitaFlow:* {{1}}
+Gracias por tu atención.
+
+No necesitas responder este mensaje 🟢
+```
+
+La variable recibe el cuerpo del recordatorio convertido en una línea de hasta 950 caracteres.
+La plantilla actual está clasificada por Meta como Marketing; verifica sus condiciones y tarifas
+antes de habilitar envíos externos. Esta plantilla siempre se envía sin encabezado, aunque quede
+una URL de imagen de la cuenta anterior. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
+otras plantillas previamente aprobadas con encabezado de imagen.
+Configura `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE=es_CO` y activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true`
+cuando la cuenta y las pruebas estén listas. El nuevo remitente tiene Phone Number ID `1566311883228072`.
+Configura `CITAFLOW_WHATSAPP_PHONE_NUMBER_ID` y `CITAFLOW_WHATSAPP_ACCESS_TOKEN` en el entorno privado;
+no incluyas tokens en Git. Para enviar avisos no se necesita activar el webhook; para recibir respuestas
+sigue siendo necesario configurar y verificar su firma con el secreto de aplicación correspondiente.
 
 Si el cliente confirma con al menos una hora de anticipación, se programa un recordatorio automático
 para una hora antes de la cita. El envío a WhatsApp utiliza el número autorizado al reservar.
