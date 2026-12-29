@@ -116,6 +116,20 @@ Los recordatorios manuales usan la hora programada y permiten elegir correo, Wha
 Cada canal exige sus datos de contacto y su propia configuración. Un empleado puede programarlos
 para sus citas asignadas. La lista muestra el resultado de cada canal por separado.
 
+### Avisos de cambios de cita por WhatsApp
+
+La plantilla `citaflow_estado_cita_v1` (Utility, Español Colombia `es_CO`, solo cuerpo)
+recibe siete variables: cliente, número de cita, empresa, estado, profesional, fecha y horario.
+Estados notificados: Confirmada, Cancelada, Reprogramada y Completada. Usa la zona horaria de la empresa;
+las reprogramaciones incluyen el nuevo horario. Solo se envía para citas con consentimiento de WhatsApp
+vigente y teléfono coincidente, después de confirmar la transacción. No se envía por consultas,
+errores, cambios sin efecto ni citas sin consentimiento.
+
+Tras la aprobación de Meta, configura `CITAFLOW_WHATSAPP_STATUS_ENABLED=true`,
+`CITAFLOW_WHATSAPP_STATUS_TEMPLATE=citaflow_estado_cita_v1` y `CITAFLOW_WHATSAPP_STATUS_LANGUAGE=es_CO`.
+Mientras la plantilla esté pendiente, conserva el indicador en `false` (valor predeterminado).
+La integración utiliza las credenciales y el remitente ya configurados; no requiere una nueva cuenta.
+
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.

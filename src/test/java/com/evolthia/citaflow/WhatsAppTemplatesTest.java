@@ -13,7 +13,7 @@ class WhatsAppTemplatesTest {
         // No live transport: only inspect the constructed payload and config.
         return new WhatsAppBookings(null, null, json, true, "v25.0", "1566311883228072",
                 "dummy-token", "citaflow_reserva_agendada_v2", "es_CO", "", true,
-                reminderTemplate, "es_CO", image);
+                reminderTemplate, "es_CO", image, true, "citaflow_estado_cita_v1", "es_CO");
     }
 
     @Test void bookingUsesElevenPositionalBodyParametersAndNoButtons() {
