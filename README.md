@@ -239,3 +239,13 @@ WhatsApp ofrece contacto manual con el asesor al +57 300 149 0502. No se reutili
 La tabla maestra membership_notice registra empresa, vencimiento UTC, umbral, canal, intentos, estado y motivo, sin guardar destinatarios ni textos. SENT indica aceptación por el proveedor. Un rechazo explícito admite dos reintentos a partir de 15 y 30 minutos después de cada fallo, solo mientras siga vigente la ventana. FAILED indica que se agotaron. UNAVAILABLE indica ausencia de canal o de destinatario válido. SKIPPED indica que el período cambió antes de enviar. Los resultados inciertos quedan en REVIEW o, si se interrumpió el proceso, en SENDING. Revisar esos casos con el proveedor antes de cualquier intervención manual. El envío externo y la base de datos no comparten una transacción atómica.
 
 Para la prueba opcional de concurrencia, usar exclusivamente un MySQL 8.4 desechable en 127.0.0.1:49201 con base vacía cf_renewal_test. Definir CF_RENEWAL_TEST_PASSWORD con la contraseña root de esa instancia temporal. Ejecutar `CF_RENEWAL_MYSQL_TEST=true mvn -Dtest=RenewalNoticesTest test`. La prueba exige un esquema vacío, crea datos sintéticos y usa un proveedor falso. No habilitar envíos reales para probarla.
+
+### Recordatorios de citas con plantilla Utility (cuenta anterior)
+
+Con el remitente que dispone de la plantilla aprobada `citaflow_recordatorio_reserva_v2`,
+configura `CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE=citaflow_recordatorio_reserva_v2`.
+Para recordatorios asociados a citas existentes se usan seis parámetros posicionales: cliente,
+empresa, fecha local, hora local, servicio y número de cita. No se envía encabezado ni botones.
+La reserva y los recordatorios generales sin cita mantienen sus plantillas previas; no se
+utiliza una plantilla Utility de cita para comunicaciones sin una cita real. El correo conserva
+la plantilla personalizada. Una respuesta HTTP exitosa de Meta confirma aceptación, no entrega.
