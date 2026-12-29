@@ -182,10 +182,10 @@ class BookingService {
                     throw new BookingCodeCollision();
                 }
                 lockEmployee(request.employeeId());
-                if (guest == null && !access.admin() && access.roles().contains(Role.EMPLOYEE)
-                        && !jdbc.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ? AND account_id = ?)")
-                        .params(request.employeeId(), access.account()).query(Boolean.class).single()) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+                if (guest == null && !access.admin() && access.roles().contains(Role.EMPLOYEE)) {
+                    // Staff can book on behalf of any eligible professional in their tenant.
+                    // The authenticated account must still be an employee of this tenant.
+                    requireEmployeeRecord(jdbc, access);
                 }
                 var offering = offering(jdbc, request.serviceId());
                 BigDecimal price = request.price() == null ? offering.price() : request.price();
@@ -553,16 +553,18 @@ class BookingService {
         }
     }
 
-    private long customerId(JdbcClient jdbc, Access access, Long requested) {
-        if (access.admin() && requested != null) {
-            return jdbc.sql("SELECT id FROM customer WHERE id = ?").param(requested).query(Long.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
+    static void requireEmployeeRecord(JdbcClient jdbc, Access access) {
+        if (!access.roles().contains(Role.EMPLOYEE) || access.account() == null
+                || !jdbc.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE account_id = ?)")
+                    .param(access.account()).query(Boolean.class).single()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
-        if (access.roles().contains(Role.EMPLOYEE) && requested != null) {
-            return jdbc.sql("""
-                    SELECT DISTINCT a.customer_id FROM appointment a JOIN employee e ON e.id = a.employee_id
-                    WHERE e.account_id = ? AND a.customer_id = ?
-                    """).params(access.account(), requested).query(Long.class).optional()
+    }
+
+    static long customerId(JdbcClient jdbc, Access access, Long requested) {
+        if (requested != null && (access.admin() || access.roles().contains(Role.EMPLOYEE))) {
+            if (!access.admin()) requireEmployeeRecord(jdbc, access);
+            return jdbc.sql("SELECT id FROM customer WHERE id = ?").param(requested).query(Long.class).optional()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
         }
         if (!access.roles().contains(Role.CUSTOMER)) {
@@ -576,7 +578,7 @@ class BookingService {
         return own;
     }
 
-    private boolean ownsCustomer(JdbcClient jdbc, Access access, long id) {
+    private static boolean ownsCustomer(JdbcClient jdbc, Access access, long id) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM customer WHERE id = ? AND account_id = ?)")
                 .params(id, access.account()).query(Boolean.class).single();
     }

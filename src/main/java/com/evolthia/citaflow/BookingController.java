@@ -159,17 +159,20 @@ class BookingController {
     }
 
     @GetMapping("/companies/{slug}/booking-professionals")
-    List<Professional> bookingProfessionals(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
+    List<StaffProfessional> bookingProfessionals(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         var company = platform.company(slug, true);
         var access = platform.access(company, jwt);
-        if (!access.roles().contains(PlatformController.Role.EMPLOYEE)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        }
-        return registry.database(company.database()).jdbc().sql("""
-                SELECT id, name, specialization FROM employee WHERE active AND account_id = ? ORDER BY name, id
-                """).param(access.account()).query((rs, row) -> new Professional(
-                rs.getLong("id"), rs.getString("name"), rs.getString("specialization"))).list();
+        var jdbc = registry.database(company.database()).jdbc();
+        BookingService.requireEmployeeRecord(jdbc, access);
+        return jdbc.sql("""
+                SELECT id, name, specialization, active, account_id = ? AS owned
+                FROM employee ORDER BY name, id
+                """).param(access.account()).query((rs, row) -> new StaffProfessional(
+                rs.getLong("id"), rs.getString("name"), rs.getString("specialization"),
+                rs.getBoolean("active"), rs.getBoolean("owned"))).list();
     }
+
+    record StaffProfessional(long id, String name, String specialization, boolean active, boolean owned) {}
 
     @GetMapping("/companies/{slug}/appointments/report")
     AppointmentReport report(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
