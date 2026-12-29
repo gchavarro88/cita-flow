@@ -114,14 +114,11 @@ class OperationsController {
         if (!access.roles().contains(Role.EMPLOYEE)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
-        return registry.database(company.database()).jdbc().sql("""
-                SELECT DISTINCT c.id, c.name
-                FROM employee e
-                JOIN appointment a ON a.employee_id = e.id
-                JOIN customer c ON c.id = a.customer_id
-                WHERE e.account_id = ?
-                ORDER BY c.name, c.id
-                """).param(access.account())
+        var jdbc = registry.database(company.database()).jdbc();
+        BookingService.requireEmployeeRecord(jdbc, access);
+        // Employees need the company-wide customer list for internal bookings. Only names
+        // and identifiers are shared; contact information and customer editing remain admin-only.
+        return jdbc.sql("SELECT id, name FROM customer ORDER BY name, id")
                 .query((rs, row) -> new AssignedCustomer(rs.getLong("id"), rs.getString("name"))).list();
     }
 
