@@ -240,6 +240,23 @@ La tabla maestra membership_notice registra empresa, vencimiento UTC, umbral, ca
 
 Para la prueba opcional de concurrencia, usar exclusivamente un MySQL 8.4 desechable en 127.0.0.1:49201 con base vacía cf_renewal_test. Definir CF_RENEWAL_TEST_PASSWORD con la contraseña root de esa instancia temporal. Ejecutar `CF_RENEWAL_MYSQL_TEST=true mvn -Dtest=RenewalNoticesTest test`. La prueba exige un esquema vacío, crea datos sintéticos y usa un proveedor falso. No habilitar envíos reales para probarla.
 
+### Recuperación de contraseña
+
+Los perfiles Administrador y Empleado pueden solicitar recuperación desde el formulario de acceso.
+`POST /api/v1/auth/password-recovery` recibe el correo, slug de empresa y rol;
+devuelve una respuesta genérica, aunque la cuenta o la membresía no existan.
+El correo se envía por el canal SMTP/Graph ya configurado de CitaFlow al correo registrado, no a
+una dirección alternativa. Cada mensaje contiene un código temporal del tipo `CitaFlow364` y un
+enlace aleatorio de 256 bits. El código por sí solo **no permite iniciar sesión**.
+No se altera la contraseña al solicitar el correo; se reemplaza únicamente al validar el enlace,
+código y nueva contraseña (mínimo 12 caracteres) en
+`POST /api/v1/auth/password-recovery/confirm`. Esto evita bloquear o tomar una cuenta simplemente
+conociendo su correo. Los enlaces caducan a los 15 minutos, son de un solo uso, permiten cinco
+intentos, y existe una espera de dos minutos por cuenta antes de solicitar otro. La recuperación
+revoca las sesiones de esa identidad en todas sus empresas; Super Admin queda excluido.
+Los códigos y enlaces no se registran en logs ni se almacenan en texto plano en la base de datos.
+El backend debe desplegarse antes que el frontend (migración master V9).
+
 ### Recordatorios de citas con plantilla Utility (cuenta anterior)
 
 Con el remitente que dispone de la plantilla aprobada `citaflow_recordatorio_reserva_v2`,
