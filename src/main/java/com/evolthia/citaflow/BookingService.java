@@ -51,10 +51,11 @@ class BookingService {
     private final AppointmentEmails emails;
     private final WhatsAppBookings whatsApp;
     private final ScheduledReminders reminders;
+    private final ProfessionalBookingNotices professionalNotices;
 
     BookingService(TenantPersistence persistence, AppointmentRepository appointments, EmployeeRepository employees,
                    CustomerRepository customers, AppointmentEmails emails, WhatsAppBookings whatsApp,
-                   ScheduledReminders reminders) {
+                   ScheduledReminders reminders, ProfessionalBookingNotices professionalNotices) {
         this.persistence = persistence;
         this.appointments = appointments;
         this.customers = customers;
@@ -62,6 +63,7 @@ class BookingService {
         this.emails = emails;
         this.whatsApp = whatsApp;
         this.reminders = reminders;
+        this.professionalNotices = professionalNotices;
     }
 
     private void lockEmployee(long id) {
@@ -211,6 +213,7 @@ class BookingService {
                 if (!whatsAppRecipient.isEmpty()) {
                     whatsApp.afterCommit(company, id, whatsAppRecipient, code);
                 }
+                professionalNotices.afterCommit(company, id, request.employeeId());
                 return new Reservation(new Appointment(id, guest == null ? customer : 0, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
             });

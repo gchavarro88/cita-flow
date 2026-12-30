@@ -317,3 +317,19 @@ El correo se registra sin espacios externos y en minúsculas, y se garantiza uni
 - `GET /api/v1/platform/companies/{slug}/activation?kit=false` consulta la empresa registrada usando conexión de solo lectura, sin provisionar ni migrar el tenant. Agrupa por 0, 1–4 y 5+ citas registradas históricas (todos los estados); la BD no tiene un indicador de cita real/de prueba. `master-barber` se identifica como demostración y no recibe recordatorios de activación.
 - `kit=true` incorpora el logo configurado y el PNG de un QR generado desde el enlace público verificado por slug. Las comprobaciones distinguen pasos requeridos para configurar reservas (incluidos servicios asignados a profesionales activos y horarios suficientes) de mejoras opcionales.
 - `GET /api/v1/platform/companies/{slug}/setup-reminder/preview` genera el correo individual para el administrador activo, con sugerencias según configuración y actividad, enlace y QR. No se envía hasta el POST explícito con `{confirmation, confirmed:true}`; el token de vista previa caduca a los 10 minutos, está ligado a empresa/usuario/contenido y es de un solo uso. Ante reinicio o cambio de configuración se requiere una nueva vista previa. Se mantiene el mecanismo de envío manual e informe de aceptación del proveedor; no hay seguimiento automático ni correo masivo.
+
+
+### Avisos de nuevas reservas al profesional asignado
+
+Al confirmar la transacción de una nueva reserva, se notifica únicamente al empleado asignado
+(no al administrador por su rol). El correo utiliza la dirección de acceso local de su cuenta
+activa en la empresa y el diseño existente de CitaFlow. El profesional configura una sola vez
+su WhatsApp desde el panel, autorizando avisos operativos; puede retirar el número cuando quiera.
+No se notifica al contacto comercial de la empresa de forma automática, no se alteran los avisos
+del cliente y no se envían enlaces de gestión del cliente al profesional. Se excluye el entorno demo.
+
+WhatsApp permanece desactivado de forma predeterminada. Tras verificar que la plantilla Utility
+`citaflow_reserva_profesional_v1` (es_CO, seis parámetros: profesional, cliente, servicio, fecha,
+horario y empresa) está APPROVED en la cuenta emisora configurada, usar
+`CITAFLOW_WHATSAPP_PROFESSIONAL_ENABLED=true`. No usar plantillas de recordatorios o marketing
+como reemplazo mientras se revisa la plantilla. El correo no depende de la aprobación de WhatsApp.

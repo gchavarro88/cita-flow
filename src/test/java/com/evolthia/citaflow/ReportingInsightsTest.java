@@ -118,7 +118,7 @@ class ReportingInsightsTest {
             when(platform.access(ALPHA,customer)).thenReturn(CUSTOMER_ACCESS);
             when(platform.access(BETA,admin)).thenReturn(ADMIN);
             when(platform.access(BETA,employee)).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN));
-            var booking=new BookingService(persistence,null,null,null,null,null,null);
+            var booking=new BookingService(persistence,null,null,null,null,null,null,null);
             var controller=new BookingController(platform,null,booking,null,null);
             var report=controller.report("alpha",admin,START,END,0,20,null,1L);
             assertEquals(205,report.total());
