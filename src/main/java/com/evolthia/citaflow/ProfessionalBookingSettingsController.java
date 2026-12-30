@@ -26,8 +26,9 @@ class ProfessionalBookingSettingsController {
                 SELECT booking_whatsapp, booking_whatsapp_opted_at
                 FROM employee WHERE account_id=? AND active=TRUE
                 """).param(context.account()).query((rs, row) -> new View(true,
-                    rs.getObject("booking_whatsapp_opted_at") == null ? null : rs.getString("booking_whatsapp")))
-                .optional().orElse(new View(false, null));
+                    rs.getObject("booking_whatsapp_opted_at") == null ? null : rs.getString("booking_whatsapp"),
+                    rs.getObject("booking_whatsapp_opted_at") == null ? rs.getString("booking_whatsapp") : null))
+                .optional().orElse(new View(false, null, null));
     }
 
     @PutMapping
@@ -60,6 +61,6 @@ class ProfessionalBookingSettingsController {
     }
 
     private record Context(long account, org.springframework.jdbc.core.simple.JdbcClient jdbc) {}
-    record View(boolean eligible, String phone) {}
+    record View(boolean eligible, String phone, String suggestedPhone) {}
     record Input(@Pattern(regexp="\\+?[1-9][0-9]{6,14}") String phone) {}
 }

@@ -14,8 +14,9 @@ public interface EmployeeRepository extends JpaRepository<EmployeeEntity, Long> 
 
     @Modifying
     @Query(value = """
-            INSERT INTO employee (account_id, name, specialization) VALUES (:account, :name, :specialization)
+            INSERT INTO employee (account_id, name, specialization, booking_whatsapp) VALUES (:account, :name, :specialization, :phone)
             ON DUPLICATE KEY UPDATE name = :name, specialization = :specialization
             """, nativeQuery = true)
-    void upsert(long account, String name, String specialization);
+    // Only new registrations set the suggested number. Retries never override a professional’s number or consent.
+    void upsert(long account, String name, String specialization, String phone);
 }
