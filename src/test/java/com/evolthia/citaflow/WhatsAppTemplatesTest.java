@@ -16,6 +16,15 @@ class WhatsAppTemplatesTest {
                 reminderTemplate, "es_CO", image, "", "", false, "citaflow_estado_cita_v1", "es_CO");
     }
 
+    @Test void phoneOnlyBookingLinksContainCodeWithoutEmail() {
+        var service=bookings("citaflow_recordatorio_cita_v1", "");
+        var company=new PlatformController.Company(1L,"master-barber","Master Barber","America/Bogota","COP","tenant_test",true);
+        var appointment=new WhatsAppBookings.Appointment("Ana",null,"573001234567","Daniel",Instant.parse("2026-12-24T21:30:00Z"),Instant.parse("2026-12-24T22:30:00Z"));
+        var params=json.valueToTree(service.bookingPayload(company,50L,"573001234567",appointment,"Ab1Cd2")).path("template").path("components").get(0).path("parameters");
+        assertTrue(params.get(7).path("text").asText().contains("&token=Ab1Cd2&action=CONFIRM"));
+        assertFalse(params.get(7).path("text").asText().contains("email="));
+    }
+
     @Test void bookingUsesElevenPositionalBodyParametersAndNoButtons() {
         var service = bookings("citaflow_recordatorio_cita_v1", "");
         var company = new PlatformController.Company(1L, "master-barber", "Master Barber",

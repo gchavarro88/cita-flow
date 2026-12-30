@@ -52,10 +52,10 @@ class WhatsAppStatusTest {
             var jdbc = JdbcClient.create(db);
             jdbc.sql("CREATE TABLE customer(id BIGINT, name VARCHAR(40), phone VARCHAR(20))").update();
             jdbc.sql("CREATE TABLE employee(id BIGINT, name VARCHAR(40))").update();
-            jdbc.sql("CREATE TABLE appointment(id BIGINT, customer_id BIGINT, employee_id BIGINT, whatsapp_opt_in_phone VARCHAR(20))").update();
+            jdbc.sql("CREATE TABLE appointment(id BIGINT, customer_id BIGINT, employee_id BIGINT, whatsapp_opt_in_phone VARCHAR(20), guest_name VARCHAR(160), guest_contact_snapshot BOOLEAN DEFAULT FALSE)").update();
             jdbc.sql("INSERT INTO customer VALUES(1,'Ana','+573001234567')").update();
             jdbc.sql("INSERT INTO employee VALUES(1,'Daniel')").update();
-            jdbc.sql("INSERT INTO appointment VALUES(123,1,1,NULL)").update();
+            jdbc.sql("INSERT INTO appointment(id,customer_id,employee_id,whatsapp_opt_in_phone) VALUES(123,1,1,NULL)").update();
             TransactionSynchronizationManager.initSynchronization();
             try {
                 // Spring adds a JDBC connection synchronization of its own.
@@ -74,6 +74,13 @@ class WhatsAppStatusTest {
                 assertEquals(base, TransactionSynchronizationManager.getSynchronizations().size());
                 enabled.afterStatusCommit(jdbc, company, 123, start, end, StatusNotice.CONFIRMED);
                 assertEquals(base + 1, TransactionSynchronizationManager.getSynchronizations().size());
+                // Guest snapshot: notify only submitted number, independent of a subsequently edited profile.
+                jdbc.sql("UPDATE appointment SET guest_contact_snapshot=TRUE, guest_name='Cliente', whatsapp_opt_in_phone='573009876543'").update();
+                enabled.afterStatusCommit(jdbc, company, 123, start, end, StatusNotice.CONFIRMED);
+                assertEquals(base+2, TransactionSynchronizationManager.getSynchronizations().size());
+                jdbc.sql("UPDATE appointment SET whatsapp_opt_in_phone=NULL").update();
+                enabled.afterStatusCommit(jdbc, company, 123, start, end, StatusNotice.CONFIRMED);
+                assertEquals(base+2, TransactionSynchronizationManager.getSynchronizations().size());
                 // A rollback must not execute afterCommit; no transport invoked here.
             } finally {
                 var synchronizations = TransactionSynchronizationManager.getSynchronizations();

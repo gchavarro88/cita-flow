@@ -21,6 +21,49 @@ class CustomerIdentityTest {
         assertEquals("ana@example.test",new OperationsController.CustomerUpdate("Ana"," ANA@EXAMPLE.TEST ",null).email());
     }
 
+    @Test void optionalEmailAndValidContact() {
+        try(var factory=jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator=factory.getValidator();
+            assertTrue(validator.validate(new BookingService.Guest("Ana",null,"+573001234567",true)).isEmpty());
+            assertTrue(validator.validate(new BookingService.Guest("Ana","ana@example.test",null,false)).isEmpty());
+            assertFalse(validator.validate(new BookingService.Guest("Ana",null,null,false)).isEmpty());
+            assertFalse(validator.validate(new BookingService.Guest("Ana",null,"+123",true)).isEmpty());
+            assertFalse(validator.validate(new BookingService.Guest("Ana","ana@example.test","+123",true)).isEmpty());
+            assertFalse(validator.validate(new BookingService.Guest("Ana","invalid",null,false)).isEmpty());
+        }
+    }
+
+    @Test @EnabledIfEnvironmentVariable(named="CUSTOMER_ID_TEST_MYSQL",matches=".+")
+    void phoneFallbackPreservesEmailAndSeparatesSharedNumbersConcurrently() throws Exception {
+        var alpha=db("contact_alpha");var beta=db("contact_beta");migrate(alpha);migrate(beta);
+        var a=JdbcClient.create(alpha);var b=JdbcClient.create(beta);
+        var tx=new TransactionTemplate(new DataSourceTransactionManager(alpha));
+        var pool=Executors.newFixedThreadPool(8);
+        try {
+            var calls=new ArrayList<Callable<Long>>();
+            for(int i=0;i<24;i++) calls.add(()->tx.execute(s->CustomerIdentity.reserve(a,"ANA",null,"+573001234567")));
+            var ids=new HashSet<Long>();for(var future:pool.invokeAll(calls)) ids.add(future.get());
+            assertEquals(1,ids.size());long phoneOnly=ids.iterator().next();
+            long promoted=tx.execute(s->CustomerIdentity.reserve(a,"ANA","ana@example.test","+573001234567"));
+            assertEquals(phoneOnly,promoted);
+            assertEquals("ana@example.test",a.sql("SELECT email FROM customer WHERE id=?").param(promoted).query(String.class).single());
+            long other=tx.execute(s->CustomerIdentity.reserve(a,"BEATRIZ",null,"573001234567"));
+            assertNotEquals(phoneOnly,other);
+            long known=tx.execute(s->CustomerIdentity.reserve(a,"CARLOS","carlos@example.test","+573001234567"));
+            assertEquals(known,tx.execute(s->CustomerIdentity.reserve(a,"CARLOS",null,"+573001234567")).longValue());
+            assertEquals("carlos@example.test",a.sql("SELECT email FROM customer WHERE id=?").param(known).query(String.class).single());
+            assertEquals(known,tx.execute(s->CustomerIdentity.reserve(a,"CARLOS"," CARLOS@EXAMPLE.TEST ","+573001234568")).longValue());
+            assertEquals("+573001234568",a.sql("SELECT phone FROM customer WHERE id=?").param(known).query(String.class).single());
+            CustomerIdentity.create(a,99L,"Cuenta vinculada","linked@example.test","+573001234567");
+            long anonymous=tx.execute(s->CustomerIdentity.reserve(a,"Cuenta vinculada",null,"+573001234567"));
+            assertTrue(a.sql("SELECT account_id FROM customer WHERE id=?").param(anonymous).query(Long.class).optional().isEmpty());
+            a.sql("INSERT INTO customer(name,phone) VALUES ('ANA','+573001234567')").update();
+            assertEquals(422,assertThrows(ResponseStatusException.class,()->tx.execute(s->CustomerIdentity.reserve(a,"ANA",null,"+573001234567"))).getStatusCode().value());
+            assertEquals(1L,CustomerIdentity.reserve(b,"ANA",null,"+573001234567"));
+            assertEquals(1L,b.sql("SELECT COUNT(*) FROM customer").query(Long.class).single());
+        } finally {pool.shutdownNow();}
+    }
+
     @Test @EnabledIfEnvironmentVariable(named="CUSTOMER_ID_TEST_MYSQL",matches=".+")
     void tenantMigrationPreservesReferencesAndConcurrentIdentity() throws Exception {
         var alpha=db("identity_alpha"); var beta=db("identity_beta");

@@ -178,8 +178,10 @@ class ScheduledReminders {
         subject = subject.substring(0, subject.offsetByCodePoints(0, Math.min(200, subject.codePointCount(0, subject.length()))));
         String body = AppointmentEmailTemplates.render(template.body(), values);
         String phone = details.whatsAppOptIn() ? WhatsAppBookings.internationalNumber(details.phone()) : "";
+        boolean email = details.email() != null && !details.email().isBlank() && details.email().matches(ContactValidation.EMAIL);
+        if (!email && phone.isEmpty()) return;
         insert(jdbc, details.customerId(), new Recipient(details.customer(), details.email(), details.phone()),
-                subject, body, sendAt, appointmentId, details.start(), true, true, phone);
+                subject, body, sendAt, appointmentId, details.start(), true, email, phone);
     }
 
     private long insert(JdbcClient jdbc, Long customerId, Recipient recipient, String subject, String body,
@@ -346,7 +348,9 @@ class ScheduledReminders {
 
     private AppointmentDetails appointment(JdbcClient jdbc, long id) {
         return jdbc.sql("""
-                SELECT a.customer_id, a.starts, a.ends, a.status, a.whatsapp_opt_in_phone, c.name AS customer, c.email, c.phone,
+                SELECT a.customer_id, a.starts, a.ends, a.status, a.whatsapp_opt_in_phone, COALESCE(a.guest_name,c.name) AS customer,
+                       CASE WHEN a.guest_name IS NULL THEN c.email ELSE a.guest_email END AS email,
+                       CASE WHEN a.guest_contact_snapshot THEN a.whatsapp_opt_in_phone ELSE c.phone END AS phone,
                        e.name AS employee, e.account_id AS employee_account, s.name AS service
                 FROM appointment a JOIN customer c ON c.id = a.customer_id JOIN employee e ON e.id = a.employee_id
                 JOIN service s ON s.id = a.service_id

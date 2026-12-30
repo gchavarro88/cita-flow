@@ -91,10 +91,11 @@ class AppointmentEmails {
         if (smtp == null && !graph.enabled()) return;
 
         jdbc.sql("""
-                SELECT c.name AS customer, c.email, e.name AS employee
-                FROM customer c CROSS JOIN employee e
-                WHERE c.id = ? AND e.id = ?
-                """).params(customer, employee).query((rs, row) -> new Recipient(
+                SELECT COALESCE(a.guest_name,c.name) AS customer,
+                       CASE WHEN a.guest_name IS NULL THEN c.email ELSE a.guest_email END AS email, e.name AS employee
+                FROM appointment a JOIN customer c ON c.id=a.customer_id CROSS JOIN employee e
+                WHERE a.id = ? AND c.id = ? AND e.id = ?
+                """).params(id, customer, employee).query((rs, row) -> new Recipient(
                         rs.getString("customer"), rs.getString("email"), rs.getString("employee")))
                 .optional().filter(recipient -> recipient.email() != null && !recipient.email().isBlank())
                 .ifPresent(recipient -> {

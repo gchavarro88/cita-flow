@@ -7,6 +7,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "appointment")
 public class AppointmentEntity {
     @Id
@@ -31,10 +32,26 @@ public class AppointmentEntity {
     @Column(name = "whatsapp_opt_in_phone")
     private String whatsAppOptInPhone;
 
+    @Column(name = "guest_name")
+    private String guestName;
+    @Column(name = "guest_email")
+    private String guestEmail;
+    @Column(name = "guest_contact_snapshot")
+    private boolean guestContactSnapshot;
+
     protected AppointmentEntity() {}
 
     public AppointmentEntity(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
                              BigDecimal price, Status status, byte[] guestTokenHash, String whatsAppOptInPhone) {
+        this(customerId,employeeId,serviceId,starts,ends,price,status,guestTokenHash,whatsAppOptInPhone,null,null);
+    }
+
+    public AppointmentEntity(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
+                             BigDecimal price, Status status, byte[] guestTokenHash, String whatsAppOptInPhone,
+                             String guestName, String guestEmail) {
+        this.guestName = guestName;
+        this.guestEmail = guestEmail;
+        this.guestContactSnapshot = guestName != null;
         this.customerId = customerId;
         this.employeeId = employeeId;
         this.serviceId = serviceId;
@@ -53,7 +70,7 @@ public class AppointmentEntity {
 
     public void edit(long customerId, long employeeId, long serviceId, LocalDateTime starts, LocalDateTime ends,
                      BigDecimal price, Status status) {
-        if (this.customerId != customerId) whatsAppOptInPhone = null;
+        if (this.customerId != customerId) { whatsAppOptInPhone = null; guestName = null; guestEmail = null; guestContactSnapshot = false; guestTokenHash = null; }
         this.customerId = customerId;
         this.employeeId = employeeId;
         this.serviceId = serviceId;
