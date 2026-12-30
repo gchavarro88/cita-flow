@@ -69,6 +69,8 @@ class WhatsAppBookings {
     private final String reminderImageUrl;
     private final String generalReminderTextTemplate;
     private final boolean statusEnabled;
+    @Value("${CITAFLOW_WHATSAPP_PROFESSIONAL_ENABLED:false}")
+    private boolean professionalEnabled;
     private final String statusTemplate;
     private final String statusLanguage;
     private final byte[] signingKey;
@@ -226,6 +228,22 @@ class WhatsAppBookings {
     }
 
     boolean statusNotificationsConfigured() { return statusEnabled; }
+
+    boolean professionalNotificationsConfigured() { return enabled && professionalEnabled; }
+
+    void sendProfessionalBooking(Company company, ProfessionalBookingNotices.Details notice) {
+        if (!professionalNotificationsConfigured() || notice.whatsApp().isEmpty()) return;
+        post(professionalBookingPayload(company, notice));
+    }
+
+    static Map<String, Object> professionalBookingPayload(Company company, ProfessionalBookingNotices.Details notice) {
+        var params = List.of(textParameter(notice.professional()), textParameter(notice.customer()),
+                textParameter(notice.service()), textParameter(ProfessionalBookingNotices.date(company, notice)),
+                textParameter(ProfessionalBookingNotices.time(company, notice)), textParameter(company.name()));
+        return Map.of("messaging_product", "whatsapp", "to", notice.whatsApp(), "type", "template",
+                "template", Map.of("name", "citaflow_reserva_profesional_v1", "language", Map.of("code", "es_CO"),
+                        "components", List.of(Map.of("type", "body", "parameters", params))));
+    }
 
     // Take a snapshot inside the same transaction; never send on rollback or without booking-specific opt-in.
     void afterStatusCommit(JdbcClient jdbc, Company company, long id, Instant start, Instant end, StatusNotice notice) {

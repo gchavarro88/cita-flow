@@ -48,7 +48,7 @@ class AgendaBlocksTest {
             when(registry.database(company.database())).thenReturn(new TenantRegistry.TenantDatabase(null,jdbc,
                     new TransactionTemplate(new DataSourceTransactionManager(source))));
             var controller = new OperationsController(platform,registry,null,null,null);
-            var booking = new BookingService(null,null,null,null,null,null,null);
+            var booking = new BookingService(null,null,null,null,null,null,null,null);
             assertTrue(booking.slots(jdbc,company,1,1,day).stream().anyMatch(slot -> slot.start().equals(start)));
             var block = new OperationsController.TimeOff(start,end,"Break");
             assertEquals(403, assertThrows(ResponseStatusException.class, () -> controller.timeOff("alpha",2,e,block)).getStatusCode().value());
