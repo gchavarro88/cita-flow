@@ -205,7 +205,7 @@ class WhatsAppBookings {
                         "components", components));
     }
 
-    void afterCommit(Company company, long id, String phone) {
+    void afterCommit(Company company, long id, String phone, String bookingCode) {
         String recipient = internationalNumber(phone);
         if (!enabled || recipient.isEmpty()) return;
 
@@ -214,8 +214,7 @@ class WhatsAppBookings {
             public void afterCommit() {
                 enqueue(() -> appointment(company, id)
                         .filter(appointment -> recipient.equals(internationalNumber(appointment.phone())))
-                        .filter(appointment -> appointment.email() != null && !appointment.email().isBlank())
-                        .ifPresent(appointment -> post(bookingPayload(company, id, recipient, appointment))));
+                        .ifPresent(appointment -> post(bookingPayload(company, id, recipient, appointment, bookingCode))));
             }
         });
     }
@@ -245,7 +244,9 @@ class WhatsAppBookings {
 
     private static Optional<StatusRecipient> statusRecipient(JdbcClient jdbc, long id) {
         return jdbc.sql("""
-                SELECT a.customer_id, c.name AS customer, c.phone, e.name AS employee, a.whatsapp_opt_in_phone
+                SELECT a.customer_id, COALESCE(a.guest_name,c.name) AS customer,
+                       CASE WHEN a.guest_contact_snapshot THEN a.whatsapp_opt_in_phone ELSE c.phone END AS phone,
+                       e.name AS employee, a.whatsapp_opt_in_phone
                 FROM appointment a JOIN customer c ON c.id = a.customer_id
                 JOIN employee e ON e.id = a.employee_id WHERE a.id = ?
                 """).param(id).query((rs, row) -> {
@@ -289,13 +290,17 @@ class WhatsAppBookings {
     }
 
     Map<String, Object> bookingPayload(Company company, long id, String recipient, Appointment appointment) {
+        return bookingPayload(company,id,recipient,appointment,null);
+    }
+
+    Map<String, Object> bookingPayload(Company company, long id, String recipient, Appointment appointment, String bookingCode) {
         var values = AppointmentEmails.appointmentValues(company, id, appointment.customer(), appointment.employee(),
                 appointment.start(), appointment.end());
         var parameters = new ArrayList<Map<String, String>>();
         BODY_FIELDS.forEach(field -> parameters.add(textParameter(values.get(field))));
         if (!legacyBooking) {
             for (Kind kind : MANAGEMENT_LINKS) {
-                parameters.add(textParameter(BookingCalendar.manage(company, id, appointment.email(), kind).url()));
+                parameters.add(textParameter(BookingCalendar.manage(company, id, appointment.email(), bookingCode, kind).url()));
             }
         }
         parameters.add(textParameter(company.name()));
@@ -331,9 +336,9 @@ class WhatsAppBookings {
         appointment(company, id)
                 .filter(appointment -> sender.equals(internationalNumber(appointment.phone())))
                 .flatMap(appointment -> switch (kind) {
-                    case CONFIRM, RESCHEDULE, CANCEL ->
+                    case CONFIRM, RESCHEDULE, CANCEL, CALENDAR ->
                             Optional.of(BookingCalendar.manage(company, id, appointment.email(), kind));
-                    case GOOGLE, MICROSOFT, CALENDAR ->
+                    case GOOGLE, MICROSOFT ->
                             BookingCalendar.links(company, id, appointment.email(), appointment.start(), appointment.end())
                                     .stream().filter(link -> link.kind() == kind).findFirst();
                 })
@@ -341,13 +346,18 @@ class WhatsAppBookings {
     }
 
     private void sendLink(String recipient, Action link) {
+        String guidance=link.url().contains("#manage") && !link.url().contains("&email=") && !link.url().contains("&token=")
+                ? "\nIngresa el código de acceso que guardaste al reservar." : "";
         post(Map.of("messaging_product", "whatsapp", "to", recipient, "type", "text",
-                "text", Map.of("preview_url", false, "body", link.label() + "\n" + link.url())));
+                "text", Map.of("preview_url", false, "body", link.label() + "\n" + link.url() + guidance)));
     }
 
     private Optional<Appointment> appointment(Company company, long id) {
         return tenants.database(company.database()).jdbc().sql("""
-                SELECT c.name AS customer, c.email, a.whatsapp_opt_in_phone AS phone, e.name AS employee, a.starts, a.ends
+                SELECT COALESCE(a.guest_name,c.name) AS customer,
+                       CASE WHEN a.guest_name IS NULL THEN c.email ELSE a.guest_email END AS email,
+                       CASE WHEN a.guest_contact_snapshot OR TRIM(LEADING '+' FROM c.phone)=a.whatsapp_opt_in_phone THEN a.whatsapp_opt_in_phone ELSE NULL END AS phone,
+                       e.name AS employee, a.starts, a.ends
                 FROM appointment a
                 JOIN customer c ON c.id = a.customer_id
                 JOIN employee e ON e.id = a.employee_id

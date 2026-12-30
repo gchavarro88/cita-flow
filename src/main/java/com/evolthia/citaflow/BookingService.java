@@ -37,7 +37,7 @@ class BookingService {
     private static final String CODE_INDEX = "appointment_guest_token_hash";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String SELECT = """
-            SELECT a.*, s.name AS service_name, sc.name AS service_category, c.name AS customer_name,
+            SELECT a.*, s.name AS service_name, sc.name AS service_category, COALESCE(a.guest_name,c.name) AS customer_name,
                    e.name AS employee_name
             FROM appointment a
             JOIN customer c ON c.id = a.customer_id
@@ -135,10 +135,10 @@ class BookingService {
         return results;
     }
 
-    List<Slot> rescheduleSlots(JdbcClient jdbc, Company company, long id, Access access, String email,
+    List<Slot> rescheduleSlots(JdbcClient jdbc, Company company, long id, Access access, String email, String token,
                                LocalDate date, Long service, Long employee) {
         var stored = find(jdbc, id);
-        authorize(jdbc, stored, access, null, email, Action.VIEW);
+        authorize(jdbc, stored, access, token, email, Action.VIEW);
         var current = stored.appointment();
         if (access == null || !access.admin()) {
             service = current.serviceId();
@@ -159,7 +159,8 @@ class BookingService {
         if (guest == null) {
             return bookWithCode(company, access, null, request, null);
         }
-        for (int length = 6; length <= 128; length++) {
+        // A phone-only guest uses the booking code as a bearer credential; make it harder to guess.
+        for (int length = guest.email() == null ? 10 : 6; length <= 128; length++) {
             String code = guestCode(length);
             try {
                 return bookWithCode(company, access, guest, request, code);
@@ -205,11 +206,12 @@ class BookingService {
                         ? WhatsAppBookings.internationalNumber(guest.phone()) : "";
                 long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
                         utc(start), utc(end), price, AppointmentEntity.Status.PENDING,
-                        codeHash, whatsAppRecipient.isEmpty() ? null : whatsAppRecipient)).id();
+                        codeHash, whatsAppRecipient.isEmpty() ? null : whatsAppRecipient,
+                        guest == null ? null : guest.name().strip(), guest == null ? null : guest.email())).id();
                 history(jdbc, id, access, "BOOKED", start);
                 emails.afterCommit(jdbc, company, id, customer, request.employeeId(), start, end, Event.BOOKED);
                 if (!whatsAppRecipient.isEmpty()) {
-                    whatsApp.afterCommit(company, id, whatsAppRecipient);
+                    whatsApp.afterCommit(company, id, whatsAppRecipient, code);
                 }
                 return new Reservation(new Appointment(id, guest == null ? customer : 0, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
@@ -505,7 +507,7 @@ class BookingService {
                 default -> null;
             };
             if (event != null) {
-                if (event == Event.COMPLETED) appointments.flush();
+                if (event == Event.COMPLETED || customerChanged) appointments.flush();
                 emails.afterCommit(jdbc, company, id, customer, nextEmployee, input.start(), end, event);
             }
             notifyStatus(jdbc, company, id, input.start(), end, statusNotice(current.state(), next, slotChanged));
@@ -559,8 +561,8 @@ class BookingService {
         if (access == null) {
             owner = token != null && stored.tokenHash() != null && MessageDigest.isEqual(stored.tokenHash(), hash(token));
             if (!owner && email != null && !email.isBlank()) {
-                owner = jdbc.sql("SELECT email FROM customer WHERE id = ?")
-                        .param(appointment.customerId()).query(String.class).optional()
+                owner = jdbc.sql("SELECT CASE WHEN a.guest_name IS NULL THEN c.email ELSE a.guest_email END FROM appointment a JOIN customer c ON c.id=a.customer_id WHERE a.id = ?")
+                        .param(appointment.id()).query(String.class).optional()
                         .filter(address -> address.strip().equalsIgnoreCase(email.strip())).isPresent();
             }
         } else if (access.admin()) {
@@ -725,9 +727,16 @@ class BookingService {
         }
     }
     record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
-    record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {
-        Guest { email = CustomerIdentity.normalize(email); }
+    record Guest(@NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
+                 @Pattern(regexp = "(?:\\+?[1-9][0-9]{6,14})?") String phone, boolean whatsAppOptIn) {
+        Guest {
+            email = CustomerIdentity.normalize(email);
+            phone = phone == null || phone.isBlank() ? null : phone.strip();
+            String number = WhatsAppBookings.internationalNumber(phone);
+            if (!number.isEmpty()) phone = "+" + number;
+        }
+        @AssertTrue(message = "Provide a valid email or WhatsApp number")
+        public boolean isContactPresent() { return email != null || !WhatsAppBookings.internationalNumber(phone).isEmpty(); }
     }
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token,
                   @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email) {}

@@ -119,20 +119,20 @@ class BookingController {
     @PostMapping("/public/{slug}/appointments/manage")
     Appointment guestManageByCode(@PathVariable String slug, @Valid @RequestBody Change request) {
         var company = platform.company(slug, true);
-        return booking.manageByCode(registry.database(company.database()), company, request);
+        return publicAppointment(booking.manageByCode(registry.database(company.database()), company, request));
     }
 
     @PostMapping("/public/{slug}/appointments/{id}/manage")
     Appointment guestManage(@PathVariable String slug, @PathVariable long id, @Valid @RequestBody Change request) {
         var company = platform.company(slug, true);
-        return booking.manage(registry.database(company.database()), company, id, null, request);
+        return publicAppointment(booking.manage(registry.database(company.database()), company, id, null, request));
     }
 
     @PostMapping("/public/{slug}/appointments/{id}/slots")
     List<Slot> guestSlots(@PathVariable String slug, @PathVariable long id, @Valid @RequestBody SlotQuery query) {
         var company = platform.company(slug, true);
         return booking.rescheduleSlots(registry.database(company.database()).jdbc(), company, id, null,
-                query.email(), query.date(), null, null);
+                query.email(), query.token(), query.date(), null, null);
     }
 
     @PostMapping("/companies/{slug}/appointments/{id}/slots")
@@ -142,11 +142,11 @@ class BookingController {
         var access = platform.access(company, jwt);
         access.requireAdmin();
         return booking.rescheduleSlots(registry.database(company.database()).jdbc(), company, id, access,
-                null, query.date(), query.serviceId(), query.employeeId());
+                null, null, query.date(), query.serviceId(), query.employeeId());
     }
 
     record SlotQuery(@NotNull LocalDate date, @jakarta.validation.constraints.Email String email,
-                     Long serviceId, Long employeeId) {}
+                     Long serviceId, Long employeeId, @jakarta.validation.constraints.Size(max=128) String token) {}
 
     @GetMapping("/companies/{slug}/appointments")
     List<Appointment> appointments(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
@@ -214,6 +214,22 @@ class BookingController {
         var company = platform.company(slug, true);
         var access = platform.access(company, jwt);
         return booking.manage(registry.database(company.database()), company, id, access, request);
+    }
+
+    private static Appointment publicAppointment(Appointment appointment) {
+        // A guest may manage their reservation, never a tenant's customer profile identifier.
+        return new Appointment(appointment.id(),0,appointment.employeeId(),appointment.serviceId(),appointment.start(),
+                appointment.end(),appointment.price(),appointment.state(),appointment.serviceName(),appointment.serviceCategory(),
+                appointment.customerName(),appointment.employeeName());
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    org.springframework.http.ProblemDetail bookingError(ResponseStatusException failure) { return failure.getBody(); }
+
+    @ExceptionHandler(org.springframework.web.bind.MethodArgumentNotValidException.class)
+    org.springframework.http.ProblemDetail invalidBooking() {
+        return org.springframework.http.ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
+                "Revisa los datos de tu reserva. El nombre y un correo o número de WhatsApp válido son necesarios.");
     }
 
     record PublicCatalog(String companyName, String currency, String timeZone, List<CatalogService.ServiceView> services,

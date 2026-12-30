@@ -15,8 +15,13 @@ final class BookingCalendar {
     private BookingCalendar() {}
 
     static EmailLayout.Action manage(Company company, long id, String email, Kind kind) {
+        return manage(company,id,email,null,kind);
+    }
+
+    static EmailLayout.Action manage(Company company, long id, String email, String token, Kind kind) {
+        String credentials = token != null ? "&token=" + encode(token) : email != null && !email.isBlank() ? "&email="+encode(email) : "";
         return new EmailLayout.Action(kind, "https://citaflow.evolthia.com/?company=" + encode(company.slug())
-                + "#manage&number=" + id + "&email=" + encode(email) + "&action=" + kind.name());
+                + "#manage&number=" + id + credentials + "&action=" + kind.name());
     }
 
     static List<EmailLayout.Action> links(Company company, long id, String email, Instant start, Instant end) {
