@@ -46,7 +46,7 @@ class ProfessionalBookingNotices {
     // Register only from creation, after the selected professional and reservation have been persisted.
     // A failed/retried transaction never dispatches either notification.
     void afterCommit(Company company, long appointmentId, long employeeId) {
-        if (demo || (!emails.configured() && !whatsApp.professionalNotificationsConfigured())) return;
+        if (demo || (!emails.configured() && !whatsApp.professionalNotificationsConfigured() && !whatsApp.companyBookingNotificationsConfigured())) return;
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() {
                 try {
@@ -66,20 +66,32 @@ class ProfessionalBookingNotices {
             if (details.isEmpty()) return;
             var notice = details.get();
             var account = activeAccount(company.id(), notice.account());
-            if (account.isEmpty()) return;
-
-            String address = account.get().email();
-            if (emails.configured() && address != null && !address.isBlank()
-                    && !address.equalsIgnoreCase(notice.customerEmail())) {
-                try {
-                    emails.sendReminder(address, "Nueva cita asignada · " + company.name(),
-                            bookingText(company, notice), List.of(), company);
-                } catch (Exception failure) {
-                    LOG.warn("Professional booking email failed: company={}, error={}",
-                            company.slug(), failure.getClass().getSimpleName());
+            // Independently resolve the company's own initial administrator. Never route to platform accounts.
+            var sent = new java.util.HashSet<String>();
+            if (notice.customerEmail() != null) sent.add(notice.customerEmail().strip().toLowerCase(java.util.Locale.ROOT));
+            if (emails.configured()) {
+                account.ifPresent(professional -> sendEmail(company, professional.email(),
+                        "Nueva cita asignada · " + company.name(), bookingText(company, notice), sent));
+                if (!synthetic(notice.customerEmail())) {
+                    initialAdminEmail(company.id()).ifPresent(address -> sendEmail(company, address,
+                            "Nueva reserva · " + company.name(), adminBookingText(company, notice), sent));
                 }
             }
-            if (whatsApp.professionalNotificationsConfigured()) {
+            if (whatsApp.companyBookingNotificationsConfigured() && !synthetic(notice.customerEmail())) {
+                // Re-read the booking and exact authorized business number, never fall back to any other contact.
+                details(jdbc, appointmentId, employeeId)
+                        .filter(current -> current.account() == notice.account())
+                        .filter(current -> activeAccount(company.id(), current.account()).isPresent())
+                        .ifPresent(current -> {
+                            var contact = CompanyBookingSettingsController.contact(jdbc);
+                            if (!contact.optedIn() || !activeAdministrator(company.id(), contact.account())) return;
+                            if (contact.phone().equals(current.customerWhatsApp()) || contact.phone().equals(customerPhone(jdbc, appointmentId))) return;
+                            // Default to redaction for unknown/medical/veterinary/legal/massage/tattoo or other potentially sensitive profiles.
+                            boolean privateDetails = !java.util.Set.of("barber", "hair", "nails").contains(contact.theme() == null ? "" : contact.theme());
+                            whatsApp.sendCompanyBooking(company, contact.phone(), current, privateDetails);
+                        });
+            }
+            if (!whatsApp.companyBookingNotificationsConfigured() && whatsApp.professionalNotificationsConfigured()) {
                 // Recheck the exact professional and consented number before sending; no fallback to company/admin phones.
                 details(jdbc, appointmentId, employeeId)
                         .filter(current -> current.account() == notice.account())
@@ -94,9 +106,64 @@ class ProfessionalBookingNotices {
         }
     }
 
+    private void sendEmail(Company company, String address, String subject, String body, java.util.Set<String> sent) {
+        if (address == null || address.isBlank()) return;
+        if (!sent.add(address.strip().toLowerCase(java.util.Locale.ROOT))) return;
+        try {
+            emails.sendReminder(address.strip(), subject, body, List.of(), company);
+        } catch (Exception failure) {
+            LOG.warn("Booking email failed: company={}, error={}", company.slug(), failure.getClass().getSimpleName());
+        }
+    }
+
+    private Optional<String> initialAdminEmail(long companyId) {
+        return master.sql("""
+                SELECT l.email FROM company c JOIN account a ON a.subject=c.initial_admin_subject
+                JOIN membership m ON m.company_id=c.id AND m.account_id=a.id AND m.role='COMPANY_ADMIN'
+                JOIN local_credential l ON l.account_id=a.id
+                WHERE c.id=? AND c.status='ACTIVE' AND a.enabled=TRUE AND l.email IS NOT NULL AND l.email<>''
+                """).param(companyId).query(String.class).optional();
+    }
+
+    private boolean activeAdministrator(long companyId, Long accountId) {
+        return accountId != null && master.sql("""
+                SELECT EXISTS(SELECT 1 FROM membership m JOIN company c ON c.id=m.company_id
+                    JOIN account a ON a.id=m.account_id
+                    WHERE m.company_id=? AND m.account_id=? AND m.role='COMPANY_ADMIN'
+                    AND c.status='ACTIVE' AND a.enabled=TRUE)
+                """).params(companyId, accountId).query(Boolean.class).single();
+    }
+
+    private static String customerPhone(JdbcClient jdbc, long appointmentId) {
+        return jdbc.sql("""
+                SELECT c.phone FROM appointment a JOIN customer c ON c.id=a.customer_id WHERE a.id=?
+                """).param(appointmentId).query((rs, row) ->
+                WhatsAppBookings.internationalNumber(rs.getString("phone"))).optional().orElse("");
+    }
+
+    private static boolean synthetic(String email) {
+        return email != null && email.strip().toLowerCase(java.util.Locale.ROOT).endsWith(".test");
+    }
+
+    static String adminBookingText(Company company, Details notice) {
+        return """
+                ¡Se ha registrado una nueva reserva!
+
+                Profesional: %s
+                Cliente: %s
+                Servicio: %s
+                Fecha: %s
+                Horario: %s (%s)
+                Empresa: %s
+
+                Consulta los detalles en tu agenda de CitaFlow.
+                """.formatted(notice.professional(), notice.customer(), notice.service(), date(company, notice),
+                time(company, notice), company.zone(), company.name());
+    }
+
     private Optional<Account> activeAccount(long companyId, long accountId) {
         // Accounts and addresses live in master, never guess from a customer or company profile.
-        // An administrator receives an alert ONLY if explicitly assigned as the professional.
+        // This lookup resolves only the actual assigned professional.
         return master.sql("""
                 SELECT l.email FROM account a LEFT JOIN local_credential l ON l.account_id=a.id
                 WHERE a.id=? AND a.enabled=TRUE

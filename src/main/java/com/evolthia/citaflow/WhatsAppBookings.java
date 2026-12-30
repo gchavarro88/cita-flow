@@ -71,6 +71,12 @@ class WhatsAppBookings {
     private final boolean statusEnabled;
     @Value("${CITAFLOW_WHATSAPP_PROFESSIONAL_ENABLED:false}")
     private boolean professionalEnabled;
+    @Value("${CITAFLOW_WHATSAPP_COMPANY_BOOKING_ENABLED:false}")
+    private boolean companyBookingEnabled;
+    @Value("${CITAFLOW_WHATSAPP_COMPANY_BOOKING_TEMPLATE:citaflow_reserva_empresa_v1}")
+    private String companyBookingTemplate = "citaflow_reserva_empresa_v1";
+    private static final String COMPANY_BOOKING_TEMPLATE = "citaflow_reserva_empresa_v1";
+    private static final String PROFESSIONAL_BOOKING_TEMPLATE = "citaflow_reserva_profesional_v1";
     private final String statusTemplate;
     private final String statusLanguage;
     private final byte[] signingKey;
@@ -229,7 +235,43 @@ class WhatsAppBookings {
 
     boolean statusNotificationsConfigured() { return statusEnabled; }
 
-    boolean professionalNotificationsConfigured() { return enabled && professionalEnabled; }
+    boolean companyBookingNotificationsConfigured() {
+        return enabled && companyBookingEnabled && allowedCompanyBookingTemplate(companyBookingTemplate);
+    }
+
+    private static boolean allowedCompanyBookingTemplate(String template) {
+        return COMPANY_BOOKING_TEMPLATE.equals(template) || PROFESSIONAL_BOOKING_TEMPLATE.equals(template);
+    }
+
+    // Company alerts are exclusive of personal-professional WhatsApp notifications.
+    boolean professionalNotificationsConfigured() { return enabled && professionalEnabled && !companyBookingEnabled; }
+
+    void sendCompanyBooking(Company company, String phone, ProfessionalBookingNotices.Details notice, boolean privateDetails) {
+        if (!companyBookingNotificationsConfigured() || internationalNumber(phone).isEmpty()) return;
+        post(companyBookingPayload(company, phone, notice, privateDetails, companyBookingTemplate));
+    }
+
+    static Map<String, Object> companyBookingPayload(Company company, String phone, ProfessionalBookingNotices.Details notice,
+                                                     boolean privateDetails) {
+        return companyBookingPayload(company, phone, notice, privateDetails, COMPANY_BOOKING_TEMPLATE);
+    }
+
+    static Map<String, Object> companyBookingPayload(Company company, String phone, ProfessionalBookingNotices.Details notice,
+                                                     boolean privateDetails, String template) {
+        if (!allowedCompanyBookingTemplate(template)) throw new IllegalArgumentException("Invalid booking notice template");
+        var customer = textParameter(privateDetails ? "Consultar agenda" : notice.customer());
+        var service = textParameter(privateDetails ? "Consultar agenda" : notice.service());
+        var date = textParameter(ProfessionalBookingNotices.date(company, notice));
+        var time = textParameter(ProfessionalBookingNotices.time(company, notice));
+        var professional = textParameter(notice.professional());
+        var business = textParameter(company.name());
+        var params = PROFESSIONAL_BOOKING_TEMPLATE.equals(template)
+                ? List.of(professional, customer, service, date, time, business)
+                : List.of(business, professional, customer, service, date, time);
+        return Map.of("messaging_product", "whatsapp", "to", phone, "type", "template",
+                "template", Map.of("name", template, "language", Map.of("code", "es_CO"),
+                        "components", List.of(Map.of("type", "body", "parameters", params))));
+    }
 
     void sendProfessionalBooking(Company company, ProfessionalBookingNotices.Details notice) {
         if (!professionalNotificationsConfigured() || notice.whatsApp().isEmpty()) return;

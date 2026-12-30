@@ -333,3 +333,28 @@ WhatsApp permanece desactivado de forma predeterminada. Tras verificar que la pl
 horario y empresa) está APPROVED en la cuenta emisora configurada, usar
 `CITAFLOW_WHATSAPP_PROFESSIONAL_ENABLED=true`. No usar plantillas de recordatorios o marketing
 como reemplazo mientras se revisa la plantilla. El correo no depende de la aprobación de WhatsApp.
+
+
+### Avisos de reservas al WhatsApp comercial
+
+Se envía correo al profesional asignado y al administrador inicial activo de la propia
+empresa (sin duplicar destinatarios ni enviar copia a una cuenta de Super Admin).
+WhatsApp comercial utiliza exclusivamente el número de contacto de la empresa en
+Configuración, una vez que un administrador de la empresa lo autoriza. El cambio
+de teléfono invalida la autorización, que puede revocarse en cualquier momento.
+No hay fallback al número personal de profesionales/clientes. Demo, datos
+sintéticos con correo .test y duplicados del teléfono del cliente se excluyen del
+WhatsApp comercial. Los perfiles sanitarios, otros sensibles o desconocidos no
+exponen nombre del cliente ni servicio en WhatsApp: estos detalles se consultan
+en la agenda autenticada.
+
+Solo tras verificar la plantilla Utility `citaflow_reserva_empresa_v1` (es_CO,
+orden empresa/profesional/cliente/servicio/fecha/horario) APROBADA en la cuenta
+emisora, habilitar `CITAFLOW_WHATSAPP_COMPANY_BOOKING_ENABLED=true` y mantener
+`CITAFLOW_WHATSAPP_PROFESSIONAL_ENABLED=false`. Ambos están desactivados por
+defecto; si se habilita la empresa, se suprime el WhatsApp personal.
+Mientras se aprueba la plantilla de empresa, se admite únicamente la alternativa
+Utility previamente aprobada `citaflow_reserva_profesional_v1` mediante
+`CITAFLOW_WHATSAPP_COMPANY_BOOKING_TEMPLATE=citaflow_reserva_profesional_v1`.
+El destino sigue siendo siempre el número comercial optado y los parámetros
+respetan el orden de esa plantilla. No se admite ninguna plantilla Marketing.

@@ -75,7 +75,11 @@ final class CompanyProfile {
                     instagram_url, facebook_url, tiktok_url)
                 VALUES (1, :email, :phone, :address, :logoType, :logoData,
                     NULLIF(:instagram, ''), NULLIF(:facebook, ''), NULLIF(:tiktok, ''))
-                ON DUPLICATE KEY UPDATE contact_email = :email, contact_phone = :phone, address = :address,
+                ON DUPLICATE KEY UPDATE
+                    booking_whatsapp_phone = IF(contact_phone <=> :phone, booking_whatsapp_phone, NULL),
+                    booking_whatsapp_opted_at = IF(contact_phone <=> :phone, booking_whatsapp_opted_at, NULL),
+                    booking_whatsapp_account = IF(contact_phone <=> :phone, booking_whatsapp_account, NULL),
+                    contact_email = :email, contact_phone = :phone, address = :address,
                     logo_type = IF(:replaceLogo, :logoType, logo_type), logo_data = IF(:replaceLogo, :logoData, logo_data),
                     instagram_url = IF(:instagram IS NULL, instagram_url, NULLIF(:instagram, '')),
                     facebook_url = IF(:facebook IS NULL, facebook_url, NULLIF(:facebook, '')),
