@@ -20,10 +20,8 @@ import java.security.SecureRandom;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -256,7 +254,7 @@ class BookingService {
                 .query(BookingService::read).list().stream().map(Stored::appointment).toList();
     }
 
-    AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size, Long employeeId) {
+    AppointmentReport report(Company company, Access access, LocalDate from, LocalDate to, int page, int size, Long employeeId, Long serviceId) {
         if (!access.admin() && !access.roles().contains(Role.EMPLOYEE)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
@@ -271,22 +269,12 @@ class BookingService {
                 WHERE a.starts >= :start AND a.starts < :end
                   AND (:admin OR a.employee_id IN (SELECT id FROM employee WHERE account_id = :account))
                   AND (:employeeId IS NULL OR a.employee_id = :employeeId)
+                  AND (:serviceId IS NULL OR a.service_id = :serviceId)
                 """;
         return persistence.read(company.database(), () -> {
             var jdbc = persistence.jdbc();
-            Map<LocalDate, Long> activity = new TreeMap<>();
-            Map<State, Long> states = new EnumMap<>(State.class);
-            try (var entries = jdbc.sql("SELECT a.starts, a.status FROM appointment a " + filter)
-                    .param("start", start).param("end", end).param("admin", access.admin())
-                    .param("account", access.account()).param("employeeId", employeeId).query((rs, row) -> new ActivityEntry(
-                            rs.getObject("starts", LocalDateTime.class), State.valueOf(rs.getString("status"))))
-                    .stream()) {
-                entries.forEach(entry -> {
-                    activity.merge(entry.start().toInstant(ZoneOffset.UTC).atZone(zone).toLocalDate(), 1L, Long::sum);
-                    states.merge(entry.state(), 1L, Long::sum);
-                });
-            }
-            long total = activity.values().stream().mapToLong(Long::longValue).sum();
+            var report = ReportingInsights.report(jdbc, company, access, from, to, employeeId, serviceId, Instant.now());
+            long total = report.insights().current().total();
             var rows = jdbc.sql("""
                     SELECT a.*, c.name AS customer_name, e.name AS employee_name, s.name AS service_name, sc.name AS service_category
                     FROM appointment a
@@ -296,10 +284,10 @@ class BookingService {
                     LEFT JOIN service_category sc ON sc.id = s.category_id
                     """ + filter + " ORDER BY a.starts DESC, a.id DESC LIMIT :size OFFSET :offset")
                     .param("start", start).param("end", end).param("admin", access.admin())
-                    .param("account", access.account()).param("employeeId", employeeId).param("size", size).param("offset", (long) page * size)
+                    .param("account", access.account()).param("employeeId", employeeId).param("serviceId", serviceId).param("size", size).param("offset", (long) page * size)
                     .query((rs, row) -> new ReportRow(read(rs, row).appointment(), rs.getString("customer_name"),
                             rs.getString("employee_name"), rs.getString("service_name"))).list();
-            return new AppointmentReport(rows, total, activity, states);
+            return new AppointmentReport(rows, total, report.activity(), report.states(), report.insights());
         });
     }
 
@@ -753,8 +741,7 @@ class BookingService {
         }
     }
     record ReportRow(Appointment appointment, String customer, String employee, String service) {}
-    record AppointmentReport(List<ReportRow> rows, long total, Map<LocalDate, Long> activity, Map<State, Long> states) {}
-    private record ActivityEntry(LocalDateTime start, State state) {}
+    record AppointmentReport(List<ReportRow> rows, long total, Map<LocalDate, Long> activity, Map<State, Long> states, ReportingInsights.Insights insights) {}
     record Reservation(Appointment appointment, String guestToken) {}
     private record Stored(Appointment appointment, byte[] tokenHash) {}
     record Slot(String time, Instant start) {}

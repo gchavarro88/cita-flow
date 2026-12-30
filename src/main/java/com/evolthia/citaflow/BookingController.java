@@ -179,9 +179,9 @@ class BookingController {
                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                              @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
-                             @RequestParam(required = false) Long employeeId) {
+                             @RequestParam(required = false) Long employeeId, @RequestParam(required = false) Long serviceId) {
         var company = platform.company(slug, true);
-        return booking.report(company, platform.access(company, jwt), from, to, page, size, employeeId);
+        return booking.report(company, platform.access(company, jwt), from, to, page, size, employeeId, serviceId);
     }
 
     @PostMapping("/companies/{slug}/appointments")

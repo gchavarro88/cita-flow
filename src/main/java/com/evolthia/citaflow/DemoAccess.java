@@ -20,7 +20,7 @@ class DemoAccess {
     static final String SLUG = "master-barber";
     private static final Pattern READ = Pattern.compile("/api/v1/companies/master-barber/"
             + "(appointments(/report)?|employees(/[0-9]+/(schedule|services))?|customers|categories|services|profile|closures"
-            + "|reminders(/channels|/templates)?|appointment-email-templates)");
+            + "|retention/report|reminders(/channels|/templates)?|appointment-email-templates)");
     private static final Set<String> POST = Set.of("/api/v1/auth/demo/start", "/api/v1/auth/demo/reserve", "/api/v1/public/master-barber/appointments", "/api/v1/auth/login", "/api/v1/auth/session",
             "/api/v1/auth/logout", "/api/v1/auth/demo/exchange", "/api/v1/auth/demo/resume",
             "/api/v1/auth/demo/logout", "/api/v1/platform/demo", "/api/v1/platform/demo/revoke");
