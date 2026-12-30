@@ -19,7 +19,7 @@ class WhatsAppStatusTest {
     private WhatsAppBookings service(boolean enabled) {
         return new WhatsAppBookings(null, null, json, true, "v25.0", "12345", "dummy-token",
                 "citaflow_reserva_agendada_v2", "es_CO", "", true,
-                "citaflow_recordatorio_cita_v1", "es_CO", "", "", enabled, "citaflow_estado_cita_v1", "es_CO");
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "", "", enabled, "citaflow_estado_cita_v1", "es_CO");
     }
 
     @Test void statusPayloadHasSevenOrderedParametersAndNoButtonsOrHeader() {

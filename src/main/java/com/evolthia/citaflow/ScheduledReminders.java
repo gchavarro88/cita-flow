@@ -269,7 +269,9 @@ class ScheduledReminders {
                     var rejection = details != null && whatsApp.appointmentReminderConfigured()
                             ? whatsApp.sendAppointmentReminder(reminder.phone(), company, reminder.appointmentId(),
                                     details.customer(), details.service(), details.start())
-                            : whatsApp.sendReminder(reminder.phone(), reminder.body());
+                            : details == null
+                                    ? whatsApp.sendGeneralReminder(reminder.phone(), reminder.body())
+                                    : whatsApp.sendReminder(reminder.phone(), reminder.body());
                     if (rejection.isPresent()) {
                         finish(jdbc, reminder.id(), delivery, "FAILED", rejection.get());
                         continue;

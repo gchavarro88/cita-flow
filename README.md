@@ -139,6 +139,14 @@ Solo tras verificar en Meta que la plantilla está aprobada para el número emis
 Mientras la plantilla esté pendiente, conserva el indicador en `false` (valor predeterminado).
 La integración utiliza las credenciales y el remitente ya configurados; no requiere una nueva cuenta.
 
+Para el recordatorio general (no asociado a una cita) de retención, configura
+`CITAFLOW_WHATSAPP_GENERAL_REMINDER_TEXT_TEMPLATE=citaflow_recordatorio_general_texto_v2`
+solo cuando la plantilla Marketing es_CO de una variable en el cuerpo, sin cabecera ni corchetes,
+esté aprobada en la cuenta remitente y la entrega sea verificada. Úsala únicamente para contactos
+que hayan aceptado recibir comunicaciones comerciales y respetando sus solicitudes de baja.
+El valor vacío conserva el comportamiento anterior; los recordatorios de cita y las reservas
+no utilizan esta plantilla.
+
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.

@@ -67,6 +67,7 @@ class WhatsAppBookings {
     private final String reminderLanguage;
     private final String appointmentReminderTemplate;
     private final String reminderImageUrl;
+    private final String generalReminderTextTemplate;
     private final boolean statusEnabled;
     private final String statusTemplate;
     private final String statusLanguage;
@@ -89,7 +90,7 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_LANGUAGE:${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}}") String reminderLanguage,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:}") String reminderImageUrl,
                      @Value("${CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE:}") String appointmentReminderTemplate,
-
+                     @Value("${CITAFLOW_WHATSAPP_GENERAL_REMINDER_TEXT_TEMPLATE:}") String generalReminderTextTemplate,
                      @Value("${CITAFLOW_WHATSAPP_STATUS_ENABLED:false}") boolean statusEnabled,
                      @Value("${CITAFLOW_WHATSAPP_STATUS_TEMPLATE:citaflow_estado_cita_v1}") String statusTemplate,
                      @Value("${CITAFLOW_WHATSAPP_STATUS_LANGUAGE:es_CO}") String statusLanguage) {
@@ -106,6 +107,7 @@ class WhatsAppBookings {
         this.statusTemplate = statusTemplate;
         this.statusLanguage = statusLanguage;
         this.appointmentReminderTemplate = appointmentReminderTemplate.strip();
+        this.generalReminderTextTemplate = generalReminderTextTemplate.strip();
         // The v1 reminder has different approved components in the two WABAs.
         // Both approved reservation templates in the original WABA use the image reminder.
         // The v2 reservation belongs to the newer WABA, whose reminder has no header.
@@ -146,6 +148,24 @@ class WhatsAppBookings {
         if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
         if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
         return post(reminderPayload(recipient, body));
+    }
+
+    // Retention/general notices can use a separately approved marketing template with no image.
+    // The old template remains the fallback until that new template is verified and configured.
+    Optional<String> sendGeneralReminder(String phone, String body) {
+        if (generalReminderTextTemplate.isEmpty()) return sendReminder(phone, body);
+        String recipient = internationalNumber(phone);
+        if (!reminderEnabled) return Optional.of("WhatsApp para recordatorios no está configurado");
+        if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
+        if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
+        return post(generalReminderPayload(recipient, body));
+    }
+
+    Map<String, Object> generalReminderPayload(String recipient, String body) {
+        if (generalReminderTextTemplate.isEmpty()) return reminderPayload(recipient, body);
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", generalReminderTextTemplate, "language", Map.of("code", reminderLanguage),
+                        "components", List.of(Map.of("type", "body", "parameters", List.of(textParameter(reminderText(body)))))));
     }
 
     boolean appointmentReminderConfigured() {
