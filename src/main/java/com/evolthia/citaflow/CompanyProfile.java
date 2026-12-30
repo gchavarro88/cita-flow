@@ -16,7 +16,7 @@ final class CompanyProfile {
 
     record Theme(String style) {
         private static final java.util.Set<String> ALLOWED = java.util.Set.of(
-                "original", "veterinary", "nails", "beauty", "massage", "tattoo", "clinic", "legal", "executive");
+                "original", "veterinary", "nails", "beauty", "massage", "tattoo", "clinic", "legal", "executive", "classic");
 
         void validate() {
             if (style == null || !ALLOWED.contains(style)) {
