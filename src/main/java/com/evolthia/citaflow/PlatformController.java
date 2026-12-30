@@ -218,7 +218,7 @@ class PlatformController {
         return company;
     }
 
-    private Company registeredCompany(String slug, boolean activeOnly) {
+    Company registeredCompany(String slug, boolean activeOnly) {
         return companies.findBySlug(slug)
                 .filter(company -> !activeOnly || "ACTIVE".equals(company.status()))
                 .map(company -> new Company(company.id(), company.slug(), company.name(), company.zone(),

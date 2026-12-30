@@ -272,3 +272,14 @@ empresa, fecha local, hora local, servicio y número de cita. No se envía encab
 La reserva y los recordatorios generales sin cita mantienen sus plantillas previas; no se
 utiliza una plantilla Utility de cita para comunicaciones sin una cita real. El correo conserva
 la plantilla personalizada. Una respuesta HTTP exitosa de Meta confirma aceptación, no entrega.
+
+
+### Campañas de marketing por correo
+
+El administrador de empresa puede escribir un asunto y mensaje, elegir clientes existentes de su propio negocio, seleccionar todos los elegibles y confirmar el envío únicamente por correo. No se permiten direcciones libres ni acceso desde empleados, Super Admin o sesiones de demostración. Cada envío requiere confirmar la autorización comercial de los clientes; los correos inválidos, duplicados y dados de baja no son elegibles.
+
+Se admite un JPG/PNG de hasta 20 MiB (multipart, solicitud de hasta 22 MB). Se valida el formato real, se limitan las dimensiones de decodificación y se genera una imagen JPEG sin metadata de hasta 1 MB para reducir el tamaño MIME del correo. Cualquier proxy de producción debe permitir solicitudes multipart de hasta 22 MB.
+
+La migración tenant V16 crea el historial, la cola de destinatarios y las bajas de marketing. La cola admite hasta 2000 clientes por campaña; el proceso cada 30 segundos (`citaflow.marketing.poll-ms`) toma hasta 10 pendientes por empresa activa con membresía vigente. Las solicitudes repetidas con el mismo UUID no duplican la campaña. Se verifica nuevamente el cliente y la baja antes de enviar; cada correo tiene un único destinatario y enlace individual de baja, sin afectar avisos de citas. El GET del enlace es de solo lectura, el cliente confirma con POST. El historial distingue pendiente, aceptado por proveedor (no equivale a entrega), fallido/no confirmado y omitido. No se reintenta automáticamente un envío de confirmación incierta.
+
+Se reutiliza el transporte de correo Graph/SMTP configurado. No se habilita el envío si el proveedor de correo no está configurado. Verificar las condiciones de volumen y políticas comerciales del proveedor antes de habilitar campañas reales. Pruebas de imagen, permisos e integración MySQL con un proveedor de correo simulado: `MarketingCampaignsTest`. La prueba MySQL se habilita con `MARKETING_TEST_MYSQL` apuntando a una instancia MySQL desechable local cuyo usuario root tenga la clave de prueba indicada en el test; nunca usar producción.
