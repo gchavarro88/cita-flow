@@ -1,6 +1,7 @@
 package com.evolthia.citaflow;
 
 import com.evolthia.citaflow.AppointmentEmails.Event;
+import com.evolthia.citaflow.WhatsAppBookings.StatusNotice;
 import com.evolthia.citaflow.PlatformController.Access;
 import com.evolthia.citaflow.PlatformController.Company;
 import com.evolthia.citaflow.PlatformController.Role;
@@ -397,6 +398,8 @@ class BookingService {
                 if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, appointment.customerId(), appointment.employeeId(), start, end, event);
             }
+            notifyStatus(jdbc, company, id, start, end,
+                    statusNotice(appointment.state(), next, change.action() == Action.RESCHEDULE && !start.equals(appointment.start())));
             boolean confirmedByClient = change.action() == Action.CONFIRM
                     && (access == null || !access.admin() && access.roles().contains(Role.CUSTOMER));
             if (confirmedByClient || (change.action() == Action.RESCHEDULE && event != null && next == State.CONFIRMED)) {
@@ -446,6 +449,7 @@ class BookingService {
                 history(jdbc, id, access, next.name(), current.start());
                 emails.afterCommit(jdbc, company, id, current.customerId(), current.employeeId(),
                         current.start(), current.end(), Event.CANCELLED);
+                notifyStatus(jdbc, company, id, current.start(), current.end(), statusNotice(current.state(), next, false));
                 return new Appointment(id, current.customerId(), current.employeeId(), current.serviceId(),
                         current.start(), current.end(), current.price(), next, current.serviceName(), current.serviceCategory());
             }
@@ -504,12 +508,32 @@ class BookingService {
                 if (event == Event.COMPLETED) appointments.flush();
                 emails.afterCommit(jdbc, company, id, customer, nextEmployee, input.start(), end, event);
             }
+            notifyStatus(jdbc, company, id, input.start(), end, statusNotice(current.state(), next, slotChanged));
             if (next == State.CONFIRMED && (slotChanged || customerChanged)) {
                 appointments.flush();
                 reminders.queueConfirmed(jdbc, company, id, false);
             }
             return new Appointment(id, customer, nextEmployee, input.serviceId(), input.start(), end, price, next);
         });
+    }
+
+    static StatusNotice statusNotice(State previous, State next, boolean rescheduled) {
+        if (previous != next) {
+            switch (next) {
+                case CONFIRMED: return StatusNotice.CONFIRMED;
+                case CANCELLED: return StatusNotice.CANCELLED;
+                case COMPLETED: return StatusNotice.COMPLETED;
+                default: break;
+            }
+        }
+        return rescheduled && active(next) ? StatusNotice.RESCHEDULED : null;
+    }
+
+    private void notifyStatus(JdbcClient jdbc, Company company, long id, Instant start, Instant end, StatusNotice notice) {
+        if (notice == null || !whatsApp.statusNotificationsConfigured()) return;
+        // JDBC recipient lookup must see the JPA edit, including consent revocation when customer changes.
+        appointments.flush();
+        whatsApp.afterStatusCommit(jdbc, company, id, start, end, notice);
     }
 
     void validateTransition(State current, State next) {

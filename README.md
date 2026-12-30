@@ -125,6 +125,28 @@ Los recordatorios manuales usan la hora programada y permiten elegir correo, Wha
 Cada canal exige sus datos de contacto y su propia configuración. Un empleado puede programarlos
 para sus citas asignadas. La lista muestra el resultado de cada canal por separado.
 
+### Avisos de cambios de cita por WhatsApp
+
+La plantilla `citaflow_estado_cita_v1` (Utility, Español Colombia `es_CO`, solo cuerpo)
+recibe siete variables: cliente, número de cita, empresa, estado, profesional, fecha y horario.
+Estados notificados: Confirmada, Cancelada, Reprogramada y Completada. Usa la zona horaria de la empresa;
+las reprogramaciones incluyen el nuevo horario. Solo se envía para citas con consentimiento de WhatsApp
+vigente y teléfono coincidente, después de confirmar la transacción. No se envía por consultas,
+errores, cambios sin efecto ni citas sin consentimiento.
+
+Solo tras verificar en Meta que la plantilla está aprobada para el número emisor configurado y confirmar la entrega de una prueba autorizada, configura `CITAFLOW_WHATSAPP_STATUS_ENABLED=true`,
+`CITAFLOW_WHATSAPP_STATUS_TEMPLATE=citaflow_estado_cita_v1` y `CITAFLOW_WHATSAPP_STATUS_LANGUAGE=es_CO`.
+Mientras la plantilla esté pendiente, conserva el indicador en `false` (valor predeterminado).
+La integración utiliza las credenciales y el remitente ya configurados; no requiere una nueva cuenta.
+
+Para el recordatorio general (no asociado a una cita) de retención, configura
+`CITAFLOW_WHATSAPP_GENERAL_REMINDER_TEXT_TEMPLATE=citaflow_recordatorio_general_texto_v2`
+solo cuando la plantilla Marketing es_CO de una variable en el cuerpo, sin cabecera ni corchetes,
+esté aprobada en la cuenta remitente y la entrega sea verificada. Úsala únicamente para contactos
+que hayan aceptado recibir comunicaciones comerciales y respetando sus solicitudes de baja.
+El valor vacío conserva el comportamiento anterior; los recordatorios de cita y las reservas
+no utilizan esta plantilla.
+
 ## Probar con Swagger UI
 
 Abre [Swagger UI](http://localhost:8080/swagger-ui.html) o el [contrato OpenAPI](http://localhost:8080/v3/api-docs). Swagger está habilitado en local. Para habilitarlo en alpha, configura `CITAFLOW_SWAGGER_ENABLED=true`.

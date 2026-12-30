@@ -18,6 +18,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -64,6 +67,10 @@ class WhatsAppBookings {
     private final String reminderLanguage;
     private final String appointmentReminderTemplate;
     private final String reminderImageUrl;
+    private final String generalReminderTextTemplate;
+    private final boolean statusEnabled;
+    private final String statusTemplate;
+    private final String statusLanguage;
     private final byte[] signingKey;
     private final URI messagesUri;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -82,7 +89,11 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_LANGUAGE:${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}}") String reminderLanguage,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:}") String reminderImageUrl,
-                     @Value("${CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE:}") String appointmentReminderTemplate) {
+                     @Value("${CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE:}") String appointmentReminderTemplate,
+                     @Value("${CITAFLOW_WHATSAPP_GENERAL_REMINDER_TEXT_TEMPLATE:}") String generalReminderTextTemplate,
+                     @Value("${CITAFLOW_WHATSAPP_STATUS_ENABLED:false}") boolean statusEnabled,
+                     @Value("${CITAFLOW_WHATSAPP_STATUS_TEMPLATE:citaflow_estado_cita_v1}") String statusTemplate,
+                     @Value("${CITAFLOW_WHATSAPP_STATUS_LANGUAGE:es_CO}") String statusLanguage) {
         this.tenants = tenants;
         this.platform = platform;
         this.json = json;
@@ -93,7 +104,10 @@ class WhatsAppBookings {
         this.language = language;
         this.reminderTemplate = reminderTemplate;
         this.reminderLanguage = reminderLanguage;
+        this.statusTemplate = statusTemplate;
+        this.statusLanguage = statusLanguage;
         this.appointmentReminderTemplate = appointmentReminderTemplate.strip();
+        this.generalReminderTextTemplate = generalReminderTextTemplate.strip();
         // The v1 reminder has different approved components in the two WABAs.
         // Both approved reservation templates in the original WABA use the image reminder.
         // The v2 reservation belongs to the newer WABA, whose reminder has no header.
@@ -109,6 +123,7 @@ class WhatsAppBookings {
         this.messagesUri = this.enabled
                 ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
         this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank() && !reminderLanguage.isBlank();
+        this.statusEnabled = this.enabled && statusEnabled && !statusTemplate.isBlank() && !statusLanguage.isBlank();
         if (enabled && !this.enabled) {
             LOG.warn("WhatsApp booking notifications are disabled because the configuration is incomplete");
         }
@@ -133,6 +148,24 @@ class WhatsAppBookings {
         if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
         if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
         return post(reminderPayload(recipient, body));
+    }
+
+    // Retention/general notices can use a separately approved marketing template with no image.
+    // The old template remains the fallback until that new template is verified and configured.
+    Optional<String> sendGeneralReminder(String phone, String body) {
+        if (generalReminderTextTemplate.isEmpty()) return sendReminder(phone, body);
+        String recipient = internationalNumber(phone);
+        if (!reminderEnabled) return Optional.of("WhatsApp para recordatorios no está configurado");
+        if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
+        if (!validReminderBody(body)) return Optional.of("El mensaje de WhatsApp debe tener entre 1 y 950 caracteres");
+        return post(generalReminderPayload(recipient, body));
+    }
+
+    Map<String, Object> generalReminderPayload(String recipient, String body) {
+        if (generalReminderTextTemplate.isEmpty()) return reminderPayload(recipient, body);
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", generalReminderTextTemplate, "language", Map.of("code", reminderLanguage),
+                        "components", List.of(Map.of("type", "body", "parameters", List.of(textParameter(reminderText(body)))))));
     }
 
     boolean appointmentReminderConfigured() {
@@ -186,6 +219,55 @@ class WhatsAppBookings {
             }
         });
     }
+
+    enum StatusNotice {
+        CONFIRMED("Confirmada"), CANCELLED("Cancelada"), RESCHEDULED("Reprogramada"), COMPLETED("Completada");
+        final String label;
+        StatusNotice(String label) { this.label = label; }
+    }
+
+    boolean statusNotificationsConfigured() { return statusEnabled; }
+
+    // Take a snapshot inside the same transaction; never send on rollback or without booking-specific opt-in.
+    void afterStatusCommit(JdbcClient jdbc, Company company, long id, Instant start, Instant end, StatusNotice notice) {
+        if (!statusEnabled || notice == null) return;
+        statusRecipient(jdbc, id).ifPresent(recipient -> {
+            var payload = statusPayload(company, id, recipient.phone(), recipient.customer(), recipient.employee(), start, end, notice);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() {
+                    enqueue(() -> statusRecipient(tenants.database(company.database()).jdbc(), id)
+                            .filter(current -> current.customerId() == recipient.customerId() && current.phone().equals(recipient.phone()))
+                            .ifPresent(current -> post(payload)));
+                }
+            });
+        });
+    }
+
+    private static Optional<StatusRecipient> statusRecipient(JdbcClient jdbc, long id) {
+        return jdbc.sql("""
+                SELECT a.customer_id, c.name AS customer, c.phone, e.name AS employee, a.whatsapp_opt_in_phone
+                FROM appointment a JOIN customer c ON c.id = a.customer_id
+                JOIN employee e ON e.id = a.employee_id WHERE a.id = ?
+                """).param(id).query((rs, row) -> {
+                    String phone = internationalNumber(rs.getString("phone"));
+                    String consent = internationalNumber(rs.getString("whatsapp_opt_in_phone"));
+                    return new StatusRecipient(rs.getLong("customer_id"), rs.getString("customer"),
+                            rs.getString("employee"), !phone.isEmpty() && phone.equals(consent) ? phone : "");
+                }).optional().filter(recipient -> !recipient.phone().isEmpty());
+    }
+
+    Map<String, Object> statusPayload(Company company, long id, String recipient, String customer, String employee,
+                                      Instant start, Instant end, StatusNotice notice) {
+        var values = AppointmentEmails.appointmentValues(company, id, customer, employee, start, end);
+        String date = DateTimeFormatter.ofPattern("dd/MM/uuuu").format(start.atZone(ZoneId.of(company.zone())));
+        var params = List.of(textParameter(customer), textParameter(Long.toString(id)), textParameter(company.name()),
+                textParameter(notice.label), textParameter(employee), textParameter(date), textParameter(values.get("horario")));
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", statusTemplate, "language", Map.of("code", statusLanguage),
+                        "components", List.of(Map.of("type", "body", "parameters", params))));
+    }
+
+    private record StatusRecipient(long customerId, String customer, String employee, String phone) {}
 
     void receive(JsonNode event) {
         if (!enabled || signingKey.length == 0) return;

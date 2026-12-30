@@ -13,7 +13,7 @@ class WhatsAppTemplatesTest {
         // No live transport: only inspect the constructed payload and config.
         return new WhatsAppBookings(null, null, json, true, "v25.0", "1566311883228072",
                 "dummy-token", "citaflow_reserva_agendada_v2", "es_CO", "", true,
-                reminderTemplate, "es_CO", image, "");
+                reminderTemplate, "es_CO", image, "", "", false, "citaflow_estado_cita_v1", "es_CO");
     }
 
     @Test void bookingUsesElevenPositionalBodyParametersAndNoButtons() {
@@ -65,7 +65,7 @@ class WhatsAppTemplatesTest {
     private WhatsAppBookings legacy(String secret, String image) {
         return new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_agendada_v1", "es_CO", secret, true,
-                "citaflow_recordatorio_cita_v1", "es_CO", image, "");
+                "citaflow_recordatorio_cita_v1", "es_CO", image, "", "", false, "citaflow_estado_cita_v1", "es_CO");
     }
 
     @Test void legacyBookingUsesEightParametersAndSixSignedQuickReplies() throws Exception {
@@ -109,7 +109,7 @@ class WhatsAppTemplatesTest {
     @Test void approvedUtilityReminderHasSixBodyFieldsAndLeavesBookingAndGeneralReminderIntact() {
         var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_agendada_v1", "es_CO", "unit-test-only-secret", true,
-                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2");
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2", "", false, "citaflow_estado_cita_v1", "es_CO");
         var company = new PlatformController.Company(1L, "master-barber", "Master Barber",
                 "America/Bogota", "COP", "tenant_test", true);
         var start = Instant.parse("2026-12-30T15:00:00Z");
@@ -140,7 +140,7 @@ class WhatsAppTemplatesTest {
     @Test void approvedReservationLinksKeepBothRemindersAndLegacyReplySupport() {
         var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "unit-test-only-secret", true,
-                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2");
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "citaflow_recordatorio_reserva_v2", "", false, "citaflow_estado_cita_v1", "es_CO");
         var company = new PlatformController.Company(1L, "master-barber", "Master Barber",
                 "America/Bogota", "COP", "tenant_test", true);
         var start = Instant.parse("2026-12-30T15:00:00Z");
@@ -176,16 +176,33 @@ class WhatsAppTemplatesTest {
     @Test void newLinksOnOldAccountRetainCustomReminderImageAndRequireSecret() {
         var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "unit-test-only-secret", true,
-                "citaflow_recordatorio_cita_v1", "es_CO", "https://example.com/old.png", "");
+                "citaflow_recordatorio_cita_v1", "es_CO", "https://example.com/old.png", "", "", false, "citaflow_estado_cita_v1", "es_CO");
         var components = json.valueToTree(service.reminderPayload("573001234567", "General")).path("template").path("components");
         assertEquals("https://example.com/old.png", components.get(0).path("parameters").get(0).path("image").path("link").asText());
         var missingSecret = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
                 "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "", true,
-                "citaflow_recordatorio_cita_v1", "es_CO", "", "");
+                "citaflow_recordatorio_cita_v1", "es_CO", "", "", "", false, "citaflow_estado_cita_v1", "es_CO");
         assertFalse(missingSecret.remindersConfigured());
     }
 
     @Test void legacyModeRequiresAppSecretForSignedButtons() {
         assertFalse(legacy("", "").remindersConfigured());
+    }
+    @Test void optInGeneralTextTemplateDoesNotChangeAppointmentOrLegacyImagePayloads() {
+        var service = new WhatsAppBookings(null, null, json, true, "v25.0", "1596045063584174",
+                "dummy-token", "citaflow_reserva_enlaces_v3", "es_CO", "unit-test-only-secret", true,
+                "citaflow_recordatorio_cita_v1", "es_CO", "https://example.com/old.png", "citaflow_recordatorio_reserva_v2",
+                "citaflow_recordatorio_general_texto_v2", false, "citaflow_estado_cita_v1", "es_CO");
+        var general = json.valueToTree(service.generalReminderPayload("573001234567", "Hola, Ana. Reserva tu próxima cita.")).path("template");
+        assertEquals("citaflow_recordatorio_general_texto_v2", general.path("name").asText());
+        assertEquals("es_CO", general.path("language").path("code").asText());
+        var components = general.path("components");
+        assertEquals(1, components.size());
+        assertEquals("body", components.get(0).path("type").asText());
+        assertEquals("Hola, Ana. Reserva tu próxima cita.", components.get(0).path("parameters").get(0).path("text").asText());
+        assertEquals(2, json.valueToTree(service.reminderPayload("573001234567", "Hola, Ana.")).path("template").path("components").size());
+        assertTrue(service.appointmentReminderConfigured());
+        var legacy = legacy("unit-test-only-secret", "");
+        assertEquals(legacy.reminderPayload("573001234567", "Hola"), legacy.generalReminderPayload("573001234567", "Hola"));
     }
 }
