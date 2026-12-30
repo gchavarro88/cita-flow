@@ -102,6 +102,9 @@ class OperationsController {
         AppointmentEmailTemplates.reset(registry.database(adminCompany(slug, jwt).database()).jdbc(), event);
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    org.springframework.http.ProblemDetail operationError(ResponseStatusException exception) { return exception.getBody(); }
+
     @GetMapping("/customers")
     List<CatalogService.CustomerView> customers(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.customers(adminCompany(slug, jwt).database());
@@ -432,9 +435,13 @@ class OperationsController {
                     @Size(max = 160) String specialization) {}
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
                    @NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                   @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+                   @Pattern(regexp = ContactValidation.PHONE) String phone) {
+        Profile { email = CustomerIdentity.normalize(email); }
+    }
     record CustomerUpdate(@NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                          @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+                          @Pattern(regexp = ContactValidation.PHONE) String phone) {
+        CustomerUpdate { email = CustomerIdentity.normalize(email); }
+    }
     record ScheduleGroup(@NotEmpty @Size(max = 7) Set<@NotNull @Min(1) @Max(7) Integer> days,
                          @NotNull LocalTime start, @NotNull LocalTime end) {}
     record Shift(@NotNull LocalTime start, @NotNull LocalTime end) {}

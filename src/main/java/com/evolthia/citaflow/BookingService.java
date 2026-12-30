@@ -8,7 +8,6 @@ import com.evolthia.citaflow.TenantRegistry.TenantDatabase;
 import com.evolthia.citaflow.persistence.tenant.AppointmentEntity;
 import com.evolthia.citaflow.persistence.tenant.AppointmentRepository;
 import com.evolthia.citaflow.persistence.tenant.EmployeeRepository;
-import com.evolthia.citaflow.persistence.tenant.CustomerEntity;
 import com.evolthia.citaflow.persistence.tenant.CustomerRepository;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
@@ -200,7 +199,7 @@ class BookingService {
                 }
 
                 long customer = guest == null ? customerId(jdbc, access, request.customerId())
-                        : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
+                        : CustomerIdentity.reserve(jdbc, guest.name(), guest.email(), guest.phone());
                 String whatsAppRecipient = guest != null && guest.whatsAppOptIn()
                         ? WhatsAppBookings.internationalNumber(guest.phone()) : "";
                 long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
@@ -211,7 +210,7 @@ class BookingService {
                 if (!whatsAppRecipient.isEmpty()) {
                     whatsApp.afterCommit(company, id, whatsAppRecipient);
                 }
-                return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
+                return new Reservation(new Appointment(id, guest == null ? customer : 0, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
             });
         } catch (DataIntegrityViolationException failure) {
@@ -703,7 +702,9 @@ class BookingService {
     }
     record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
     record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {}
+                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {
+        Guest { email = CustomerIdentity.normalize(email); }
+    }
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token,
                   @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email) {}
     record Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,
