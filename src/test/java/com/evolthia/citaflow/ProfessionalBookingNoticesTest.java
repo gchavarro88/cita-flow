@@ -83,6 +83,130 @@ class ProfessionalBookingNoticesTest {
         }
     }
 
+    @Test void companyWhatsAppHasExactUtilityPayloadAndRedactsSensitiveProfiles() {
+        var details = new ProfessionalBookingNotices.Details(11, "Ana", "Cliente", "client@example.com",
+                "Consulta privada", START, START.plusSeconds(3600), "573001234567", "573001111111");
+        var json = new ObjectMapper();
+        var payload = json.valueToTree(WhatsAppBookings.companyBookingPayload(ALPHA, "573009876543", details, false));
+        assertEquals("573009876543", payload.path("to").asText());
+        assertEquals("citaflow_reserva_empresa_v1", payload.at("/template/name").asText());
+        assertEquals("es_CO", payload.at("/template/language/code").asText());
+        assertEquals(List.of("Alpha", "Ana", "Cliente", "Consulta privada", "02/01/2027", "10:00 a 11:00"),
+                java.util.stream.StreamSupport.stream(payload.at("/template/components/0/parameters").spliterator(), false)
+                        .map(node -> node.path("text").asText()).toList());
+        var privateMessage = json.valueToTree(WhatsAppBookings.companyBookingPayload(ALPHA, "573009876543", details, true));
+        assertFalse(privateMessage.toString().contains("Cliente"));
+        assertFalse(privateMessage.toString().contains("Consulta privada"));
+        assertFalse(payload.toString().contains("client@example.com"));
+        assertFalse(payload.toString().contains("https"));
+        var interim = json.valueToTree(WhatsAppBookings.companyBookingPayload(ALPHA, "573009876543", details, false,
+                "citaflow_reserva_profesional_v1"));
+        assertEquals("573009876543", interim.path("to").asText());
+        assertEquals("citaflow_reserva_profesional_v1", interim.at("/template/name").asText());
+        assertEquals(List.of("Ana", "Cliente", "Consulta privada", "02/01/2027", "10:00 a 11:00", "Alpha"),
+                java.util.stream.StreamSupport.stream(interim.at("/template/components/0/parameters").spliterator(), false)
+                        .map(node -> node.path("text").asText()).toList());
+        assertThrows(IllegalArgumentException.class, () -> WhatsAppBookings.companyBookingPayload(ALPHA,
+                "573009876543",details,false,"citaflow_recordatorio_general_texto_v2"));
+    }
+
+    @Test void companyRecipientAndAdminCopyAreTenantScopedAndNeverDuplicateIndependentProfessional() throws Exception {
+        try (var alpha = new SingleConnectionDataSource("jdbc:h2:mem:corp_alpha;MODE=MySQL",true);
+             var master = new SingleConnectionDataSource("jdbc:h2:mem:corp_master;MODE=MySQL",true)) {
+            var a = tenant(alpha,11,"Ana");
+            var m = JdbcClient.create(master);
+            master(m);
+            a.sql("UPDATE customer SET email='client@example.com'").update();
+            a.sql("CREATE TABLE company_profile(id INT PRIMARY KEY,contact_phone VARCHAR(40),booking_whatsapp_phone VARCHAR(15),booking_whatsapp_opted_at TIMESTAMP,booking_whatsapp_account BIGINT,visual_theme VARCHAR(24))").update();
+            a.sql("INSERT INTO company_profile VALUES(1,'+573009876543','573009876543',CURRENT_TIMESTAMP,99,'nails')").update();
+            var registry=mock(TenantRegistry.class);
+            when(registry.database(ALPHA.database())).thenReturn(new TenantRegistry.TenantDatabase(null,a,null));
+            var emails=mock(AppointmentEmails.class);
+            when(emails.configured()).thenReturn(true);
+            var whatsApp=mock(WhatsAppBookings.class);
+            when(whatsApp.companyBookingNotificationsConfigured()).thenReturn(true);
+            when(whatsApp.professionalNotificationsConfigured()).thenReturn(true);
+            var notices=new ProfessionalBookingNotices(registry,m,emails,whatsApp,false);
+            try {
+                notices.dispatch(ALPHA,9,1);
+                verify(emails).sendReminder(eq("ana@example.test"),contains("Nueva cita asignada"),contains("Cliente de prueba"),eq(List.of()),eq(ALPHA));
+                verify(emails).sendReminder(eq("admin@example.test"),contains("Nueva reserva"),contains("Profesional: Ana"),eq(List.of()),eq(ALPHA));
+                verify(whatsApp).sendCompanyBooking(eq(ALPHA),eq("573009876543"),argThat(d->d.account()==11),eq(false));
+                verify(whatsApp,never()).sendProfessionalBooking(any(),any());
+
+                // Independent business: same person is the assigned professional and initial admin.
+                m.sql("UPDATE company SET initial_admin_subject='ana' WHERE id=1").update();
+                m.sql("INSERT INTO membership VALUES(1,11,'COMPANY_ADMIN')").update();
+                clearInvocations(emails,whatsApp);
+                notices.dispatch(ALPHA,9,1);
+                verify(emails,times(1)).sendReminder(eq("ana@example.test"),anyString(),anyString(),anyList(),eq(ALPHA));
+                verify(emails,times(1)).sendReminder(anyString(),anyString(),anyString(),anyList(),any());
+                verify(whatsApp,times(1)).sendCompanyBooking(any(),anyString(),any(),anyBoolean());
+
+                // Customer receives their own separate notification; company channel never duplicates it.
+                clearInvocations(whatsApp);
+                a.sql("UPDATE customer SET phone='+573009876543'").update();
+                notices.dispatch(ALPHA,9,1);
+                verify(whatsApp,never()).sendCompanyBooking(any(),anyString(),any(),anyBoolean());
+                a.sql("UPDATE customer SET phone='+573001111111'").update();
+
+                clearInvocations(whatsApp);
+                a.sql("UPDATE company_profile SET contact_phone='+573009999999'").update();
+                notices.dispatch(ALPHA,9,1);
+                verify(whatsApp,never()).sendCompanyBooking(any(),anyString(),any(),anyBoolean());
+                a.sql("UPDATE company_profile SET contact_phone='+573009876543',visual_theme='clinic'").update();
+                notices.dispatch(ALPHA,9,1);
+                verify(whatsApp).sendCompanyBooking(eq(ALPHA),eq("573009876543"),any(),eq(true));
+
+                // Revoked/disabled admin cannot keep authorizing the phone.
+                clearInvocations(whatsApp);
+                m.sql("UPDATE account SET enabled=FALSE WHERE id=99").update();
+                notices.dispatch(ALPHA,9,1);
+                verify(whatsApp,never()).sendCompanyBooking(any(),anyString(),any(),anyBoolean());
+
+                // Initial admin still receives email even if the professional account has no email.
+                m.sql("UPDATE account SET enabled=TRUE WHERE id=99").update();
+                m.sql("UPDATE company SET initial_admin_subject='admin' WHERE id=1").update();
+                m.sql("DELETE FROM local_credential WHERE account_id=11").update();
+                clearInvocations(emails);
+                notices.dispatch(ALPHA,9,1);
+                verify(emails).sendReminder(eq("admin@example.test"),anyString(),anyString(),anyList(),eq(ALPHA));
+                verify(emails,times(1)).sendReminder(anyString(),anyString(),anyString(),anyList(),any());
+                clearInvocations(emails,whatsApp);
+                a.sql("UPDATE appointment SET status='CANCELLED'").update();
+                notices.dispatch(ALPHA,9,1);
+                verify(emails,never()).sendReminder(anyString(),anyString(),anyString(),anyList(),any());
+                verify(whatsApp,never()).sendCompanyBooking(any(),anyString(),any(),anyBoolean());
+            } finally { notices.close(); }
+        }
+    }
+
+    @Test void companyPhoneAuthorizationRequiresRealTenantAdministratorAndCurrentNumber() {
+        try(var ds=new SingleConnectionDataSource("jdbc:h2:mem:company_consent;MODE=MySQL",true)) {
+            var a=JdbcClient.create(ds);
+            a.sql("CREATE TABLE company_profile(id INT PRIMARY KEY,contact_phone VARCHAR(40),booking_whatsapp_phone VARCHAR(15),booking_whatsapp_opted_at TIMESTAMP,booking_whatsapp_account BIGINT,visual_theme VARCHAR(24))").update();
+            a.sql("INSERT INTO company_profile(id,contact_phone,visual_theme) VALUES(1,'+573009876543','nails')").update();
+            var platform=mock(PlatformController.class);
+            var registry=mock(TenantRegistry.class);
+            when(platform.company("alpha",true)).thenReturn(ALPHA);
+            when(registry.database(ALPHA.database())).thenReturn(new TenantRegistry.TenantDatabase(null,a,null));
+            var admin=jwt("admin");var superAdmin=jwt("super");var worker=jwt("worker");
+            when(platform.access(ALPHA,admin)).thenReturn(new Access(99L,List.of(Role.COMPANY_ADMIN)));
+            when(platform.access(ALPHA,superAdmin)).thenReturn(new Access(null,List.of(Role.COMPANY_ADMIN)));
+            when(platform.access(ALPHA,worker)).thenReturn(new Access(11L,List.of(Role.EMPLOYEE)));
+            var controller=new CompanyBookingSettingsController(platform,registry);
+            assertFalse(controller.view("alpha",admin).enabled());
+            assertThrows(ResponseStatusException.class,()->controller.save("alpha",superAdmin,new CompanyBookingSettingsController.Input(true,"573009876543")));
+            assertThrows(ResponseStatusException.class,()->controller.save("alpha",worker,new CompanyBookingSettingsController.Input(true,"573009876543")));
+            assertThrows(ResponseStatusException.class,()->controller.save("alpha",admin,new CompanyBookingSettingsController.Input(true,"573001234567")));
+            controller.save("alpha",admin,new CompanyBookingSettingsController.Input(true,"573009876543"));
+            assertTrue(controller.view("alpha",admin).enabled());
+            assertEquals(99L,CompanyBookingSettingsController.contact(a).account());
+            controller.save("alpha",admin,new CompanyBookingSettingsController.Input(false,null));
+            assertFalse(controller.view("alpha",admin).enabled());
+        }
+    }
+
     @Test void afterCommitOnlyAndDemoDoesNotRegister() {
         var emails=mock(AppointmentEmails.class);
         when(emails.configured()).thenReturn(true);
@@ -167,25 +291,25 @@ class ProfessionalBookingNoticesTest {
     private static JdbcClient tenant(SingleConnectionDataSource ds, long account, String name) {
         var jdbc=JdbcClient.create(ds);
         jdbc.sql("CREATE TABLE employee(id BIGINT PRIMARY KEY,account_id BIGINT,name VARCHAR(160),active BOOLEAN,booking_whatsapp VARCHAR(15),booking_whatsapp_opted_at TIMESTAMP)").update();
-        jdbc.sql("CREATE TABLE customer(id BIGINT PRIMARY KEY,name VARCHAR(160),email VARCHAR(254))").update();
+        jdbc.sql("CREATE TABLE customer(id BIGINT PRIMARY KEY,name VARCHAR(160),email VARCHAR(254),phone VARCHAR(40))").update();
         jdbc.sql("CREATE TABLE service(id BIGINT PRIMARY KEY,name VARCHAR(160))").update();
         jdbc.sql("CREATE TABLE appointment(id BIGINT PRIMARY KEY,customer_id BIGINT,employee_id BIGINT,service_id BIGINT,status VARCHAR(30),guest_name VARCHAR(160),guest_email VARCHAR(254),whatsapp_opt_in_phone VARCHAR(15),starts TIMESTAMP,ends TIMESTAMP)").update();
         jdbc.sql("INSERT INTO employee VALUES(1,?,?,TRUE,'573001234567',CURRENT_TIMESTAMP)").params(account,name).update();
         jdbc.sql("INSERT INTO employee VALUES(2,99,'Other',TRUE,'573009999999',CURRENT_TIMESTAMP)").update();
-        jdbc.sql("INSERT INTO customer VALUES(1,'Cliente de prueba','client@example.test')").update();
+        jdbc.sql("INSERT INTO customer VALUES(1,'Cliente de prueba','client@example.test','+573001111111')").update();
         jdbc.sql("INSERT INTO service VALUES(1,'Manicure')").update();
         jdbc.sql("INSERT INTO appointment VALUES(9,1,1,1,'PENDING',NULL,NULL,'573001111111',TIMESTAMP '2027-01-02 15:00:00',TIMESTAMP '2027-01-02 16:00:00')").update();
         return jdbc;
     }
 
     private static void master(JdbcClient jdbc) {
-        jdbc.sql("CREATE TABLE account(id BIGINT PRIMARY KEY,enabled BOOLEAN)").update();
+        jdbc.sql("CREATE TABLE account(id BIGINT PRIMARY KEY,enabled BOOLEAN,subject VARCHAR(100))").update();
         jdbc.sql("CREATE TABLE local_credential(account_id BIGINT PRIMARY KEY,email VARCHAR(254))").update();
-        jdbc.sql("CREATE TABLE company(id BIGINT PRIMARY KEY,status VARCHAR(20))").update();
+        jdbc.sql("CREATE TABLE company(id BIGINT PRIMARY KEY,status VARCHAR(20),initial_admin_subject VARCHAR(100))").update();
         jdbc.sql("CREATE TABLE membership(company_id BIGINT,account_id BIGINT,role VARCHAR(20))").update();
-        jdbc.sql("INSERT INTO account VALUES(11,TRUE),(21,TRUE),(99,TRUE)").update();
+        jdbc.sql("INSERT INTO account VALUES(11,TRUE,'ana'),(21,TRUE,'beta'),(99,TRUE,'admin')").update();
         jdbc.sql("INSERT INTO local_credential VALUES(11,'ana@example.test'),(21,'beta@example.test'),(99,'admin@example.test')").update();
-        jdbc.sql("INSERT INTO company VALUES(1,'ACTIVE'),(2,'ACTIVE')").update();
+        jdbc.sql("INSERT INTO company VALUES(1,'ACTIVE','admin'),(2,'ACTIVE','beta')").update();
         jdbc.sql("INSERT INTO membership VALUES(1,11,'EMPLOYEE'),(1,99,'COMPANY_ADMIN'),(2,21,'EMPLOYEE')").update();
     }
 }
