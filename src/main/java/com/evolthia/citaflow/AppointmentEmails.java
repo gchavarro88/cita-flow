@@ -215,29 +215,13 @@ class AppointmentEmails {
         }
     }
 
-    void sendSetupReminder(Company company, String address, String name) {
+    void sendSetupReminder(Company company, CompanyActivation.Preview preview) {
         if (smtp == null && !graph.enabled()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is not configured");
         }
-        String text = """
-                Hola, %s:
-
-                Tu cuenta de CitaFlow para %s ya está lista. Con tus servicios y horarios en un solo lugar, tus clientes podrán reservar con facilidad y tú tendrás más tiempo para atenderlos.
-
-                Para empezar, agrega los servicios que ofreces, crea tu equipo, asigna los servicios a cada profesional y define sus horarios. Después, revisa tus plantillas de notificaciones y comparte el enlace de reservas con tus clientes.
-
-                Tus datos de acceso:
-                Perfil: administrador de empresa
-                Código de empresa: %s
-                Correo electrónico: %s
-                Contraseña: usa tu contraseña actual.
-
-                Si necesitas ayuda para dar el primer paso, responde a este correo. Con gusto te acompañamos.
-
-                Equipo de CitaFlow
-                """.formatted(name, company.name(), company.slug(), address);
-        String setupUrl = "https://citaflow.evolthia.com/?company=" + company.slug();
-        var email = new Email(address, "Pon en marcha tu agenda en CitaFlow · " + company.name(), text, List.of(), setupUrl);
+        var qr = new AppointmentEmailTemplates.Image(null, company.slug() + "-reservas.png", "image/png",
+                CompanyActivation.qrBytes(preview.link()));
+        var email = new Email(preview.recipient(), preview.subject(), preview.text(), List.of(qr), preview.link());
         try {
             deliver(email.withCompany(company));
         } catch (MessagingException | RuntimeException failure) {

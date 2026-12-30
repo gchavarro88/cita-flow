@@ -33,6 +33,7 @@ class PlatformController {
     private final boolean localAuth;
 
     private final AppointmentEmails emails;
+    private final CompanyActivation.Confirmations activationConfirmations = new CompanyActivation.Confirmations();
 
     PlatformController(JdbcClient master, TenantRegistry registry, TransactionTemplate transactions,
                        CompanyRepository companies, AccountRepository accounts,
@@ -129,11 +130,39 @@ class PlatformController {
         });
     }
 
-    @PostMapping("/platform/companies/{slug}/setup-reminder")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    void sendSetupReminder(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+    @GetMapping("/platform/companies/{slug}/activation")
+    CompanyActivation.View activation(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                                      @RequestParam(defaultValue = "false") boolean kit) {
+        requireSuperAdmin(token);
+        var company = registeredCompany(slug, false);
+        return registry.activation(company, kit);
+    }
+
+    @GetMapping("/platform/companies/{slug}/setup-reminder/preview")
+    CompanyActivation.Preview previewSetupReminder(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
         requireSuperAdmin(token);
         var company = company(slug, true);
+        return activationConfirmations.issue(slug, token.getSubject(), setupPreview(company), Instant.now());
+    }
+
+    record ReminderConfirmation(@NotBlank String confirmation, boolean confirmed) {}
+
+    @PostMapping("/platform/companies/{slug}/setup-reminder")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void sendSetupReminder(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                           @Valid @RequestBody ReminderConfirmation input) {
+        requireSuperAdmin(token);
+        if (!input.confirmed()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Confirmation required");
+        var company = company(slug, true);
+        var preview = setupPreview(company);
+        activationConfirmations.consume(slug, token.getSubject(), preview, input.confirmation(), Instant.now());
+        emails.sendSetupReminder(company, preview);
+        audit(token, company, "SETUP_REMINDER_SENT");
+    }
+
+    private CompanyActivation.Preview setupPreview(Company company) {
+        var view = registry.activation(company, false);
+        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
         var admin = master.sql("""
                 SELECT l.email, l.display_name
                 FROM membership m
@@ -147,8 +176,7 @@ class PlatformController {
                 .query((rs, row) -> new ReminderRecipient(rs.getString("email"), rs.getString("display_name")))
                 .optional().orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "Company has no active administrator with an email address"));
-        emails.sendSetupReminder(company, admin.email(), admin.name());
-        audit(token, company, "SETUP_REMINDER_SENT");
+        return CompanyActivation.preview(company, view, admin.email(), admin.name());
     }
 
     private record ReminderRecipient(String email, String name) {}
