@@ -229,6 +229,39 @@ class ProfessionalBookingNoticesTest {
         }
     }
 
+    @Test void employeeEnrollmentSuggestsOnlyAndCannotOverwriteExistingContactOrConsent() throws Exception {
+        try (var ds = new SingleConnectionDataSource("jdbc:h2:mem:employee_enrollment;MODE=MySQL",true)) {
+            var jdbc = JdbcClient.create(ds);
+            jdbc.sql("CREATE TABLE employee(id BIGINT AUTO_INCREMENT PRIMARY KEY,account_id BIGINT UNIQUE,name VARCHAR(160),specialization VARCHAR(160),active BOOLEAN DEFAULT TRUE,booking_whatsapp VARCHAR(15),booking_whatsapp_opted_at TIMESTAMP)").update();
+            var method = com.evolthia.citaflow.persistence.tenant.EmployeeRepository.class.getMethod(
+                    "upsert",long.class,String.class,String.class,String.class);
+            String upsert = method.getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+            jdbc.sql(upsert).param("account",11L).param("name","Ana").param("specialization","Corte").param("phone","525512345678").update();
+            assertEquals("525512345678",jdbc.sql("SELECT booking_whatsapp FROM employee WHERE account_id=11").query(String.class).single());
+            assertEquals(0,jdbc.sql("SELECT COUNT(*) FROM employee WHERE booking_whatsapp_opted_at IS NOT NULL").query(Integer.class).single());
+            jdbc.sql(upsert).param("account",11L).param("name","Ana").param("specialization","Corte").param("phone","573001111111").update();
+            assertEquals("525512345678",jdbc.sql("SELECT booking_whatsapp FROM employee WHERE account_id=11").query(String.class).single());
+            var registry=mock(TenantRegistry.class);var platform=mock(PlatformController.class);
+            when(registry.database(ALPHA.database())).thenReturn(new TenantRegistry.TenantDatabase(null,jdbc,null));
+            when(platform.company("alpha",true)).thenReturn(ALPHA);
+            var professional=jwt("employee");
+            when(platform.access(ALPHA,professional)).thenReturn(new Access(11L,List.of(Role.EMPLOYEE)));
+            var controller=new ProfessionalBookingSettingsController(platform,registry);
+            var pending=controller.view("alpha",professional);
+            assertNull(pending.phone());
+            assertEquals("525512345678",pending.suggestedPhone());
+            controller.save("alpha",professional,new ProfessionalBookingSettingsController.Input("+525512345678"));
+            assertEquals("525512345678",controller.view("alpha",professional).phone());
+            assertNull(controller.view("alpha",professional).suggestedPhone());
+            jdbc.sql(upsert).param("account",11L).param("name","Ana").param("specialization","Corte").param("phone","573001111111").update();
+            assertEquals("525512345678",controller.view("alpha",professional).phone());
+            controller.save("alpha",professional,new ProfessionalBookingSettingsController.Input(null));
+            jdbc.sql(upsert).param("account",11L).param("name","Ana").param("specialization","Corte").param("phone","573001111111").update();
+            assertNull(controller.view("alpha",professional).phone());
+            assertNull(controller.view("alpha",professional).suggestedPhone());
+        }
+    }
+
     @Test void onlyOwnProfessionalCanSetAndRevokeWhatsApp() {
         try (var alpha = new SingleConnectionDataSource("jdbc:h2:mem:pro_consent;MODE=MySQL",true)) {
             var a = tenant(alpha,11,"Ana");

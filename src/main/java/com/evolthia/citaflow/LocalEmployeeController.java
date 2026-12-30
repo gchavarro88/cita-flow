@@ -2,6 +2,7 @@ package com.evolthia.citaflow;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -56,10 +57,11 @@ class LocalEmployeeController {
         // Keep the same account ID on retry. Login is enabled by granting the role after the tenant write.
         long account = masterTransaction.execute(status -> accounts.create(subject, credentials, false));
         catalog.saveEmployee(company.database(), account,
-                new OperationsController.Employee(subject, credentials.name(), request.specialization()));
+                new OperationsController.Employee(subject, credentials.name(), request.specialization(), request.phone()));
         platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password(), notify);
     }
 
     record NewEmployee(@NotNull @Valid LocalAccounts.Credentials credentials,
-                       @Size(max = 160) String specialization) {}
+                       @Size(max = 160) String specialization,
+                       @Pattern(regexp = "\\+?[1-9][0-9]{6,14}") String phone) {}
 }

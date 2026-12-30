@@ -43,7 +43,7 @@ class LocalUserController {
 
         if (input.role() == Role.EMPLOYEE) {
             catalog.saveEmployee(company.database(), id,
-                    new OperationsController.Employee(subject, input.credentials().name(), input.specialization()));
+                    new OperationsController.Employee(subject, input.credentials().name(), input.specialization(), null));
         }
         transactions.executeWithoutResult(status -> platform.grant(company, subject,
                 PlatformController.Role.valueOf(input.role().name()), input.credentials().password()));

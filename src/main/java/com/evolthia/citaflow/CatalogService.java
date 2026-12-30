@@ -83,7 +83,8 @@ class CatalogService {
 
     void saveEmployee(String database, long account, OperationsController.Employee employee) {
         persistence.write(database, () -> {
-            employees.upsert(account, employee.name(), employee.specialization());
+            String phone = WhatsAppBookings.internationalNumber(employee.phone());
+            employees.upsert(account, employee.name(), employee.specialization(), phone.isEmpty() ? null : phone);
             return null;
         });
     }
