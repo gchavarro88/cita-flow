@@ -265,7 +265,7 @@ class WhatsAppBookings {
 
     private Optional<Appointment> appointment(Company company, long id) {
         return tenants.database(company.database()).jdbc().sql("""
-                SELECT c.name AS customer, c.email, c.phone, e.name AS employee, a.starts, a.ends
+                SELECT c.name AS customer, c.email, a.whatsapp_opt_in_phone AS phone, e.name AS employee, a.starts, a.ends
                 FROM appointment a
                 JOIN customer c ON c.id = a.customer_id
                 JOIN employee e ON e.id = a.employee_id

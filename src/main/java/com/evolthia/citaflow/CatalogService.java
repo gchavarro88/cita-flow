@@ -34,20 +34,14 @@ class CatalogService {
 
     void saveCustomer(String database, Long account, OperationsController.Profile profile) {
         persistence.write(database, () -> {
-            if (account == null) {
-                customers.save(new CustomerEntity(profile.name(), profile.email(), profile.phone()));
-            } else {
-                customers.upsert(account, profile.name(), profile.email(), profile.phone());
-            }
+            CustomerIdentity.create(persistence.jdbc(), account, profile.name(), profile.email(), profile.phone());
             return null;
         });
     }
 
     void updateCustomer(String database, long id, OperationsController.CustomerUpdate input) {
         persistence.write(database, () -> {
-            var customer = customers.findById(id)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
-            customer.update(input.name(), input.email(), input.phone());
+            CustomerIdentity.update(persistence.jdbc(), id, input.name(), input.email(), input.phone());
             return null;
         });
     }
