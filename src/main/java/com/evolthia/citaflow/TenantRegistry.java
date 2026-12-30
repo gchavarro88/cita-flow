@@ -48,6 +48,20 @@ class TenantRegistry {
         }
     }
 
+    CompanyActivation.View activation(PlatformController.Company company, boolean kit) {
+        String name = company.database();
+        TenantProvisioner.validateName(name);
+        var settings = settings(name);
+        try (var connection = DriverManager.getConnection(
+                settings.url() + "&connectTimeout=3000&socketTimeout=4000",
+                settings.application().username(), settings.application().password())) {
+            connection.setReadOnly(true);
+            return CompanyActivation.read(connection, company, kit);
+        } catch (SQLException | org.springframework.dao.DataAccessException error) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Activation unavailable");
+        }
+    }
+
     static long countAppointments(Connection connection) throws SQLException {
         try (var statement = connection.prepareStatement("SELECT COUNT(*) FROM appointment")) {
             statement.setQueryTimeout(3);
