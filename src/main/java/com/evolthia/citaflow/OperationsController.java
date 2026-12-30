@@ -432,7 +432,8 @@ class OperationsController {
                    @NotNull @PositiveOrZero @Digits(integer = 10, fraction = 2) BigDecimal price,
                    @NotNull @Min(5) @Max(480) Integer durationMinutes) {}
     record Employee(@NotBlank @Size(max = 255) String subject, @NotBlank @Size(max = 160) String name,
-                    @Size(max = 160) String specialization) {}
+                    @Size(max = 160) String specialization,
+                    @Pattern(regexp = "\\+?[1-9][0-9]{6,14}") String phone) {}
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
                    @NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
                    @Pattern(regexp = ContactValidation.PHONE) String phone) {
