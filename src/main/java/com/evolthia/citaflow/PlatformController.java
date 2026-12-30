@@ -75,6 +75,16 @@ class PlatformController {
         return master.sql(Memberships.QUERY + " ORDER BY c.id LIMIT 200").query(Memberships::row).list();
     }
 
+    record AppointmentCount(long count) {}
+
+    @GetMapping("/platform/companies/{slug}/appointment-count")
+    AppointmentCount appointmentCount(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+        requireSuperAdmin(token);
+        // Resolve the registered database server-side, including inactive companies.
+        var company = registeredCompany(slug, false);
+        return new AppointmentCount(registry.appointmentCount(company.database()));
+    }
+
     record StatusChange(@NotBlank @Pattern(regexp = "ACTIVE|INACTIVE") String status) {}
 
     @PutMapping("/platform/companies/{slug}/status")
@@ -208,7 +218,7 @@ class PlatformController {
         return company;
     }
 
-    private Company registeredCompany(String slug, boolean activeOnly) {
+    Company registeredCompany(String slug, boolean activeOnly) {
         return companies.findBySlug(slug)
                 .filter(company -> !activeOnly || "ACTIVE".equals(company.status()))
                 .map(company -> new Company(company.id(), company.slug(), company.name(), company.zone(),

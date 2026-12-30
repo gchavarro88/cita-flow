@@ -46,6 +46,13 @@ class LocalAccounts {
 
     Optional<Identity> authenticate(String email, String password) {
         var identity = find("l.email = ?", normalize(email));
+        // The login transaction and recovery both lock the account before checking/changing
+        // credentials. A concurrent login cannot issue a session with a replaced password.
+        if (identity.isPresent()) {
+            long id = identity.get().id();
+            master.sql("SELECT id FROM account WHERE id=? FOR UPDATE").param(id).query(Long.class).optional();
+            identity = find("l.email = ?", normalize(email)).filter(a -> a.id() == id);
+        }
         boolean valid = passwords.matches(password, identity.map(Identity::hash).orElse(dummyHash));
         return valid ? identity.filter(Identity::enabled) : Optional.empty();
     }

@@ -260,12 +260,16 @@ class ScheduledReminders {
                     """.formatted(status, claimed, status)).param(reminder.id()).update();
             if (claimedRows != 1) continue;
             try {
-                if (!current(jdbc, reminder, delivery)) {
+                AppointmentDetails details = reminder.appointmentId() == null ? null : appointment(jdbc, reminder.appointmentId());
+                if (!current(details, reminder, delivery)) {
                     finish(jdbc, reminder.id(), delivery, "CANCELLED", "La cita o los datos del destinatario cambiaron");
                     continue;
                 }
                 if (delivery == Delivery.WHATSAPP) {
-                    var rejection = whatsApp.sendReminder(reminder.phone(), reminder.body());
+                    var rejection = details != null && whatsApp.appointmentReminderConfigured()
+                            ? whatsApp.sendAppointmentReminder(reminder.phone(), company, reminder.appointmentId(),
+                                    details.customer(), details.service(), details.start())
+                            : whatsApp.sendReminder(reminder.phone(), reminder.body());
                     if (rejection.isPresent()) {
                         finish(jdbc, reminder.id(), delivery, "FAILED", rejection.get());
                         continue;
@@ -286,9 +290,8 @@ class ScheduledReminders {
         }
     }
 
-    private boolean current(JdbcClient jdbc, View reminder, Delivery delivery) {
-        if (reminder.appointmentId() == null) return true;
-        AppointmentDetails current = appointment(jdbc, reminder.appointmentId());
+    private boolean current(AppointmentDetails current, View reminder, Delivery delivery) {
+        if (current == null) return true;
         return current.active() && (!reminder.automatic() || current.confirmed())
                 && current.start().isAfter(Instant.now()) && current.start().equals(reminder.appointmentStart())
                 && (delivery == Delivery.EMAIL ? Objects.equals(current.email(), reminder.email())
@@ -342,12 +345,13 @@ class ScheduledReminders {
     private AppointmentDetails appointment(JdbcClient jdbc, long id) {
         return jdbc.sql("""
                 SELECT a.customer_id, a.starts, a.ends, a.status, a.whatsapp_opt_in_phone, c.name AS customer, c.email, c.phone,
-                       e.name AS employee, e.account_id AS employee_account
+                       e.name AS employee, e.account_id AS employee_account, s.name AS service
                 FROM appointment a JOIN customer c ON c.id = a.customer_id JOIN employee e ON e.id = a.employee_id
+                JOIN service s ON s.id = a.service_id
                 WHERE a.id = ?
                 """).param(id).query((rs, row) -> new AppointmentDetails(rs.getLong("customer_id"),
                         rs.getString("customer"), rs.getString("email"), rs.getString("phone"),
-                        rs.getString("employee"), rs.getObject("employee_account", Long.class),
+                        rs.getString("employee"), rs.getString("service"), rs.getObject("employee_account", Long.class),
                         rs.getObject("starts", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                         rs.getObject("ends", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                         List.of("PENDING", "CONFIRMED").contains(rs.getString("status")),
@@ -356,7 +360,7 @@ class ScheduledReminders {
                 .optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Appointment not found"));
     }
 
-    private record AppointmentDetails(long customerId, String customer, String email, String phone, String employee,
+    private record AppointmentDetails(long customerId, String customer, String email, String phone, String employee, String service,
                                       Long employeeAccount, Instant start, Instant end, boolean active, boolean confirmed,
                                       boolean whatsAppOptIn) {}
 

@@ -6,6 +6,7 @@ import java.util.List;
 import org.springframework.web.util.HtmlUtils;
 
 final class EmailLayout {
+    static final String MARKETING_UNSUBSCRIBE = "Dejar de recibir publicidad";
     private EmailLayout() {}
 
     enum Kind {
@@ -47,7 +48,8 @@ final class EmailLayout {
                         style="display:block;max-width:100%%;height:auto;border-radius:12px"></p>
                     """.formatted(index));
         }
-        String action = setupUrl == null ? "" : """
+        boolean marketing = setupUrl != null && MARKETING_UNSUBSCRIBE.equals(actionLabel);
+        String action = setupUrl == null || marketing ? "" : """
                 <p style="margin:28px 0 0"><a href="%s"
                     style="display:inline-block;padding:13px 20px;background:#144b32;color:#ffffff;
                     font-weight:bold;text-decoration:none;border-radius:8px">%s</a></p>
@@ -68,6 +70,9 @@ final class EmailLayout {
                         style="display:block;max-width:100%;max-height:72px;width:auto;height:auto">
                 </td>
                 """ : "";
+        String footer = marketing ? "<br><a href=\"" + HtmlUtils.htmlEscape(setupUrl)
+                + "\" style=\"color:#144b32;text-decoration:underline;display:inline-block;padding-top:8px\">"
+                + MARKETING_UNSUBSCRIBE + "</a>" : "";
         return """
                 <!doctype html>
                 <html lang="es"><head><meta charset="utf-8">
@@ -90,12 +95,12 @@ final class EmailLayout {
                 </td></tr>
                 <tr><td style="padding:16px 24px;border-top:1px solid #e1efe7;font-size:13px;color:#40624e">
                     CitaFlow · Reservas y gestión de citas<br>
-                    <a href="https://evolthia.com/" style="color:#144b32;text-decoration:underline">Powered by Evolthia</a>
+                    <a href="https://evolthia.com/" style="color:#144b32;text-decoration:underline">Powered by Evolthia</a>%s
                 </td></tr>
                 </table></td></tr></table></body></html>
                 """.formatted(companyImage, HtmlUtils.htmlEscape(subject),
                 HtmlUtils.htmlEscape(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>"),
-                images, action, contact(companyName, profile));
+                images, action, contact(companyName, profile), footer);
     }
 
     private static String contact(String name, CompanyProfile.Details profile) {

@@ -256,6 +256,15 @@ class AppointmentEmails {
         deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
+    void sendCampaign(Company company, String recipient, String subject, String body, byte[] image,
+                      String unsubscribeUrl) throws MessagingException {
+        if (!configured()) throw new MessagingException("Email delivery is not configured");
+        var images = image == null ? List.<AppointmentEmailTemplates.Image>of()
+                : List.of(new AppointmentEmailTemplates.Image(null, "campana.jpg", "image/jpeg", image));
+        deliver(new Email(recipient, subject, body,
+                images, unsubscribeUrl, EmailLayout.MARKETING_UNSUBSCRIBE).withCompany(company));
+    }
+
     void sendPlatformNotice(String recipient, String subject, String body) throws MessagingException {
         var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
         message.setFrom(new InternetAddress(SENDER));
@@ -294,6 +303,10 @@ class AppointmentEmails {
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
+        boolean marketing = EmailLayout.MARKETING_UNSUBSCRIBE.equals(email.actionLabel());
+        if (marketing) {
+            message.setHeader("List-Unsubscribe", "<" + email.setupUrl() + ">");
+        }
         var related = new MimeMultipart("related");
         CompanyProfile.Details companyProfile = null;
         if (email.company() != null) {
@@ -334,11 +347,12 @@ class AppointmentEmails {
             related.addBodyPart(image);
         }
         var plain = new MimeBodyPart();
-        plain.setText((email.setupUrl() == null ? email.text() : email.text() + "\n" + email.actionLabel() + ": " + email.setupUrl())
+        plain.setText((email.setupUrl() == null || marketing ? email.text() : email.text() + "\n" + email.actionLabel() + ": " + email.setupUrl())
                 + email.actions().stream().map(action -> "\n" + action.label() + ": " + action.url()).reduce("", String::concat)
                 + (email.calendar() == null ? "" : "\nPara iPhone y otros calendarios, abre el archivo cita.ics adjunto.")
                 + EmailLayout.plainContact(companyName, companyProfile)
-                + "\n\nPowered by Evolthia · https://evolthia.com/", StandardCharsets.UTF_8.name());
+                + "\n\nPowered by Evolthia · https://evolthia.com/"
+                + (marketing ? "\n" + EmailLayout.MARKETING_UNSUBSCRIBE + ": " + email.setupUrl() : ""), StandardCharsets.UTF_8.name());
         var illustrated = new MimeBodyPart();
         illustrated.setContent(related);
         var alternatives = new MimeMultipart("alternative");

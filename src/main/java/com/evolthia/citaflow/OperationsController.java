@@ -6,11 +6,17 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -96,6 +102,9 @@ class OperationsController {
         AppointmentEmailTemplates.reset(registry.database(adminCompany(slug, jwt).database()).jdbc(), event);
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    org.springframework.http.ProblemDetail operationError(ResponseStatusException exception) { return exception.getBody(); }
+
     @GetMapping("/customers")
     List<CatalogService.CustomerView> customers(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt) {
         return catalog.customers(adminCompany(slug, jwt).database());
@@ -108,14 +117,11 @@ class OperationsController {
         if (!access.roles().contains(Role.EMPLOYEE)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
-        return registry.database(company.database()).jdbc().sql("""
-                SELECT DISTINCT c.id, c.name
-                FROM employee e
-                JOIN appointment a ON a.employee_id = e.id
-                JOIN customer c ON c.id = a.customer_id
-                WHERE e.account_id = ?
-                ORDER BY c.name, c.id
-                """).param(access.account())
+        var jdbc = registry.database(company.database()).jdbc();
+        BookingService.requireEmployeeRecord(jdbc, access);
+        // Employees need the company-wide customer list for internal bookings. Only names
+        // and identifiers are shared; contact information and customer editing remain admin-only.
+        return jdbc.sql("SELECT id, name FROM customer ORDER BY name, id")
                 .query((rs, row) -> new AssignedCustomer(rs.getLong("id"), rs.getString("name"))).list();
     }
 
@@ -318,6 +324,45 @@ class OperationsController {
         }
     }
 
+    record AgendaBlock(long id, long employeeId, String employeeName, String reason, Instant start, Instant end) {}
+
+    @GetMapping("/agenda-blocks")
+    List<AgendaBlock> agendaBlocks(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt,
+                                  @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                  @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        var company = platform.company(slug, true);
+        var access = platform.access(company, jwt);
+        if (!access.admin() && !access.roles().contains(Role.EMPLOYEE)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        if (from.isAfter(to) || from.getYear() < 1001 || to.getYear() > 9998 || ChronoUnit.DAYS.between(from, to) > 365) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid agenda date range");
+        }
+        var zone = ZoneId.of(company.zone());
+        return agendaBlocks(registry.database(company.database()).jdbc(), access,
+                from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant());
+    }
+
+    static List<AgendaBlock> agendaBlocks(JdbcClient jdbc, PlatformController.Access access, Instant start, Instant end) {
+        return jdbc.sql("""
+                SELECT t.id, t.employee_id, e.name, t.reason, t.starts, t.ends
+                FROM employee_time_off t JOIN employee e ON e.id = t.employee_id
+                WHERE t.starts < :end AND t.ends > :start
+                  AND (:admin OR e.account_id = :account)
+                ORDER BY t.starts, t.id
+                """).param("start", BookingService.utc(start)).param("end", BookingService.utc(end))
+                .param("admin", access.admin()).param("account", access.account())
+                .query((rs, row) -> new AgendaBlock(rs.getLong("id"), rs.getLong("employee_id"), rs.getString("name"),
+                        rs.getString("reason"), rs.getObject("starts", LocalDateTime.class).toInstant(ZoneOffset.UTC),
+                        rs.getObject("ends", LocalDateTime.class).toInstant(ZoneOffset.UTC))).list();
+    }
+
+    static boolean timeOffOverlaps(JdbcClient jdbc, long employeeId, Instant start, Instant end) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM employee_time_off WHERE employee_id = ? AND starts < ? AND ends > ?)
+                """).params(employeeId, BookingService.utc(end), BookingService.utc(start)).query(Boolean.class).single();
+    }
+
     @PostMapping("/employees/{employeeId}/time-off")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void timeOff(@PathVariable String slug, @PathVariable long employeeId, @AuthenticationPrincipal Jwt jwt,
@@ -328,11 +373,26 @@ class OperationsController {
         }
         db.transaction().executeWithoutResult(status -> {
             lockEmployee(db.jdbc(), employeeId);
-            if (BookingService.overlaps(db.jdbc(), employeeId, request.start(), request.end(), 0)) {
+            if (BookingService.overlaps(db.jdbc(), employeeId, request.start(), request.end(), 0)
+                    || timeOffOverlaps(db.jdbc(), employeeId, request.start(), request.end())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Time off overlaps an appointment");
             }
-            db.jdbc().sql("INSERT INTO employee_time_off (employee_id, starts, ends) VALUES (?, ?, ?)")
-                    .params(employeeId, BookingService.utc(request.start()), BookingService.utc(request.end())).update();
+            db.jdbc().sql("INSERT INTO employee_time_off (employee_id, starts, ends, reason) VALUES (?, ?, ?, ?)")
+                    .params(employeeId, BookingService.utc(request.start()), BookingService.utc(request.end()),
+                            request.reason() == null || request.reason().isBlank() ? "No disponible" : request.reason().strip()).update();
+        });
+    }
+
+    @DeleteMapping("/employees/{employeeId}/time-off/{blockId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void removeTimeOff(@PathVariable String slug, @PathVariable long employeeId, @PathVariable long blockId,
+                       @AuthenticationPrincipal Jwt jwt) {
+        var db = workforce(slug, employeeId, jwt);
+        db.transaction().executeWithoutResult(status -> {
+            lockEmployee(db.jdbc(), employeeId);
+            int removed = db.jdbc().sql("DELETE FROM employee_time_off WHERE id = ? AND employee_id = ?")
+                    .params(blockId, employeeId).update();
+            if (removed != 1) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Agenda block not found");
         });
     }
 
@@ -375,11 +435,15 @@ class OperationsController {
                     @Size(max = 160) String specialization) {}
     record Profile(@Pattern(regexp = "(?s).*\\S.*") @Size(max = 255) String subject,
                    @NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                   @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+                   @Pattern(regexp = ContactValidation.PHONE) String phone) {
+        Profile { email = CustomerIdentity.normalize(email); }
+    }
     record CustomerUpdate(@NotBlank @Size(max = 160) String name, @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                          @Pattern(regexp = ContactValidation.PHONE) String phone) {}
+                          @Pattern(regexp = ContactValidation.PHONE) String phone) {
+        CustomerUpdate { email = CustomerIdentity.normalize(email); }
+    }
     record ScheduleGroup(@NotEmpty @Size(max = 7) Set<@NotNull @Min(1) @Max(7) Integer> days,
                          @NotNull LocalTime start, @NotNull LocalTime end) {}
     record Shift(@NotNull LocalTime start, @NotNull LocalTime end) {}
-    record TimeOff(@NotNull Instant start, @NotNull Instant end) {}
+    record TimeOff(@NotNull Instant start, @NotNull Instant end, @Size(max = 160) String reason) {}
 }

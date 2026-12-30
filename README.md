@@ -85,9 +85,18 @@ Espera la aprobación antes de cambiar el entorno privado del backend. Configura
 `CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v2`,
 `CITAFLOW_WHATSAPP_BOOKING_LANGUAGE=es_CO` y las credenciales indicadas en `.env.example`.
 Activa `CITAFLOW_WHATSAPP_BOOKING_ENABLED=true` solo con la plantilla aprobada.
-Si el entorno fija explícitamente `citaflow_reserva_agendada_v1`, los nuevos avisos de reserva
-quedan en pausa hasta configurar la nueva plantilla. Conserva el webhook de mensajes para
-las respuestas de reservas antiguas. Los recordatorios mantienen su propia plantilla.
+Para usar temporalmente la cuenta anterior, configura en el entorno privado el remitente, token,
+secreto de aplicación y token de verificación de esa cuenta junto con
+`CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v1`. En este modo se envían
+ocho variables y seis botones de respuesta rápida firmados; verifica el webhook de la cuenta
+anterior. El recordatorio v1 incluye su encabezado de imagen (logo público por defecto).
+En la cuenta anterior también está aprobada la plantilla Utility `citaflow_reserva_enlaces_v3`
+(es_CO, 11 variables posicionales, sin botones ni encabezado). Selecciona ese nombre para usar
+los tres enlaces directos, sin cambiar el remitente ni las credenciales de la cuenta anterior.
+Conserva el secreto de aplicación para atender las respuestas de botones ya enviados.
+Los recordatorios general y de cita conservan sus formatos. Para volver al modo anterior,
+restaura solo `CITAFLOW_WHATSAPP_BOOKING_TEMPLATE=citaflow_reserva_agendada_v1`.
+Para volver a la nueva cuenta restaura sus credenciales y selecciona v2. Nunca publiques tokens.
 
 La plantilla aprobada `citaflow_recordatorio_cita_v1` usa **Español (Colombia)** (`es_CO`),
 una sola variable posicional `{{1}}` en el cuerpo y ningún encabezado, imagen, pie ni botón:
@@ -101,8 +110,8 @@ No necesitas responder este mensaje 🟢
 
 La variable recibe el cuerpo del recordatorio convertido en una línea de hasta 950 caracteres.
 La plantilla actual está clasificada por Meta como Marketing; verifica sus condiciones y tarifas
-antes de habilitar envíos externos. Esta plantilla siempre se envía sin encabezado, aunque quede
-una URL de imagen de la cuenta anterior. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
+antes de habilitar envíos externos. En modo v2 esta plantilla se envía sin encabezado, aunque quede
+una URL de imagen de la cuenta anterior; en modo v1 o enlaces_v3 se incluye el encabezado aprobado. `CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL` solo se usa para
 otras plantillas previamente aprobadas con encabezado de imagen.
 Configura `CITAFLOW_WHATSAPP_REMINDER_LANGUAGE=es_CO` y activa `CITAFLOW_WHATSAPP_REMINDER_ENABLED=true`
 cuando la cuenta y las pruebas estén listas. El nuevo remitente tiene Phone Number ID `1566311883228072`.
@@ -125,7 +134,7 @@ las reprogramaciones incluyen el nuevo horario. Solo se envía para citas con co
 vigente y teléfono coincidente, después de confirmar la transacción. No se envía por consultas,
 errores, cambios sin efecto ni citas sin consentimiento.
 
-Tras la aprobación de Meta, configura `CITAFLOW_WHATSAPP_STATUS_ENABLED=true`,
+Solo tras verificar en Meta que la plantilla está aprobada para el número emisor configurado y confirmar la entrega de una prueba autorizada, configura `CITAFLOW_WHATSAPP_STATUS_ENABLED=true`,
 `CITAFLOW_WHATSAPP_STATUS_TEMPLATE=citaflow_estado_cita_v1` y `CITAFLOW_WHATSAPP_STATUS_LANGUAGE=es_CO`.
 Mientras la plantilla esté pendiente, conserva el indicador en `false` (valor predeterminado).
 La integración utiliza las credenciales y el remitente ya configurados; no requiere una nueva cuenta.
@@ -250,3 +259,48 @@ WhatsApp ofrece contacto manual con el asesor al +57 300 149 0502. No se reutili
 La tabla maestra membership_notice registra empresa, vencimiento UTC, umbral, canal, intentos, estado y motivo, sin guardar destinatarios ni textos. SENT indica aceptación por el proveedor. Un rechazo explícito admite dos reintentos a partir de 15 y 30 minutos después de cada fallo, solo mientras siga vigente la ventana. FAILED indica que se agotaron. UNAVAILABLE indica ausencia de canal o de destinatario válido. SKIPPED indica que el período cambió antes de enviar. Los resultados inciertos quedan en REVIEW o, si se interrumpió el proceso, en SENDING. Revisar esos casos con el proveedor antes de cualquier intervención manual. El envío externo y la base de datos no comparten una transacción atómica.
 
 Para la prueba opcional de concurrencia, usar exclusivamente un MySQL 8.4 desechable en 127.0.0.1:49201 con base vacía cf_renewal_test. Definir CF_RENEWAL_TEST_PASSWORD con la contraseña root de esa instancia temporal. Ejecutar `CF_RENEWAL_MYSQL_TEST=true mvn -Dtest=RenewalNoticesTest test`. La prueba exige un esquema vacío, crea datos sintéticos y usa un proveedor falso. No habilitar envíos reales para probarla.
+
+### Recuperación de contraseña
+
+Los perfiles Administrador y Empleado pueden solicitar recuperación desde el formulario de acceso.
+`POST /api/v1/auth/password-recovery` recibe el correo, slug de empresa y rol;
+devuelve una respuesta genérica, aunque la cuenta o la membresía no existan.
+El correo se envía por el canal SMTP/Graph ya configurado de CitaFlow al correo registrado, no a
+una dirección alternativa. Cada mensaje contiene un código temporal del tipo `CitaFlow364` y un
+enlace aleatorio de 256 bits. El código por sí solo **no permite iniciar sesión**.
+No se altera la contraseña al solicitar el correo; se reemplaza únicamente al validar el enlace,
+código y nueva contraseña (mínimo 12 caracteres) en
+`POST /api/v1/auth/password-recovery/confirm`. Esto evita bloquear o tomar una cuenta simplemente
+conociendo su correo. Los enlaces caducan a los 15 minutos, son de un solo uso, permiten cinco
+intentos, y existe una espera de dos minutos por cuenta antes de solicitar otro. La recuperación
+revoca las sesiones de esa identidad en todas sus empresas; Super Admin queda excluido.
+Los códigos y enlaces no se registran en logs ni se almacenan en texto plano en la base de datos.
+El backend debe desplegarse antes que el frontend (migración master V9).
+
+### Recordatorios de citas con plantilla Utility (cuenta anterior)
+
+Con el remitente que dispone de la plantilla aprobada `citaflow_recordatorio_reserva_v2`,
+configura `CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE=citaflow_recordatorio_reserva_v2`.
+Para recordatorios asociados a citas existentes se usan seis parámetros posicionales: cliente,
+empresa, fecha local, hora local, servicio y número de cita. No se envía encabezado ni botones.
+La reserva y los recordatorios generales sin cita mantienen sus plantillas previas; no se
+utiliza una plantilla Utility de cita para comunicaciones sin una cita real. El correo conserva
+la plantilla personalizada. Una respuesta HTTP exitosa de Meta confirma aceptación, no entrega.
+
+
+### Campañas de marketing por correo
+
+El administrador de empresa puede escribir un asunto y mensaje, elegir clientes existentes de su propio negocio, seleccionar todos los elegibles y confirmar el envío únicamente por correo. No se permiten direcciones libres ni acceso desde empleados, Super Admin o sesiones de demostración. Cada envío requiere confirmar la autorización comercial de los clientes; los correos inválidos, duplicados y dados de baja no son elegibles.
+
+Se admite un JPG/PNG de hasta 20 MiB (multipart, solicitud de hasta 22 MB). Se valida el formato real, se limitan las dimensiones de decodificación y se genera una imagen JPEG sin metadata de hasta 1 MB para reducir el tamaño MIME del correo. Cualquier proxy de producción debe permitir solicitudes multipart de hasta 22 MB.
+
+La migración tenant V16 crea el historial, la cola de destinatarios y las bajas de marketing. La cola admite hasta 2000 clientes por campaña; el proceso cada 30 segundos (`citaflow.marketing.poll-ms`) toma hasta 10 pendientes por empresa activa con membresía vigente. Las solicitudes repetidas con el mismo UUID no duplican la campaña. Se verifica nuevamente el cliente y la baja antes de enviar; cada correo tiene un único destinatario y enlace individual de baja, sin afectar avisos de citas. El GET del enlace es de solo lectura, el cliente confirma con POST. El historial distingue pendiente, aceptado por proveedor (no equivale a entrega), fallido/no confirmado y omitido. No se reintenta automáticamente un envío de confirmación incierta.
+
+Se reutiliza el transporte de correo Graph/SMTP configurado. No se habilita el envío si el proveedor de correo no está configurado. Verificar las condiciones de volumen y políticas comerciales del proveedor antes de habilitar campañas reales. Pruebas de imagen, permisos e integración MySQL con un proveedor de correo simulado: `MarketingCampaignsTest`. La prueba MySQL se habilita con `MARKETING_TEST_MYSQL` apuntando a una instancia MySQL desechable local cuyo usuario root tenga la clave de prueba indicada en el test; nunca usar producción.
+
+
+### Identidad de clientes por correo (V17)
+
+El correo se registra sin espacios externos y en minúsculas, y se garantiza unicidad dentro de cada base tenant mediante índice único. La reserva pública reutiliza el cliente por correo mediante UPSERT atómico; actualiza nombre y teléfono no vacío en perfiles sin cuenta asociada. No modifica cuentas vinculadas ni la autorización de envío, y no devuelve el ID del cliente al visitante. Un correo nuevo (aunque nombre/teléfono coincidan) crea otro cliente; los clientes sin correo siguen siendo independientes. Crear/editar manualmente usando un correo de otro registro devuelve conflicto.
+
+**Antes de desplegar V17:** efectuar backup de cada tenant, detener escritores de versiones anteriores y ejecutar comprobación de duplicados, especialmente cuentas vinculadas: `SELECT COUNT(*) FROM (SELECT CAST(LOWER(TRIM(email)) AS BINARY) AS identity FROM customer WHERE email IS NOT NULL AND TRIM(email) <> '' AND account_id IS NOT NULL GROUP BY identity HAVING COUNT(*) > 1) conflicts;`. Si hay conflictos de cuentas, revisarlos antes de migrar; el script rechaza su combinación sin cambiar sus datos. Revisar cantidades de citas, recordatorios y campañas antes/después. La migración es por tenant en el arranque/acceso; V17 conserva cada fila duplicada original en customer_email_merge_archive y la referencia previa en customer_email_merge_reference, remapea todas las citas, recordatorios y envíos sin eliminar ninguno, mantiene preferentemente la cuenta asociada o el ID más reciente y luego crea el índice único. Los registros archivados conservan la trazabilidad; no se modifica marketing_opt_out. No ejecutar manualmente contra producción sin el plan de backup y mantenimiento aprobado. Prueba `CustomerIdentityTest` con MySQL desechable local, dos tenants y concurrencia (variable CUSTOMER_ID_TEST_MYSQL).

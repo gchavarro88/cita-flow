@@ -9,7 +9,6 @@ import com.evolthia.citaflow.TenantRegistry.TenantDatabase;
 import com.evolthia.citaflow.persistence.tenant.AppointmentEntity;
 import com.evolthia.citaflow.persistence.tenant.AppointmentRepository;
 import com.evolthia.citaflow.persistence.tenant.EmployeeRepository;
-import com.evolthia.citaflow.persistence.tenant.CustomerEntity;
 import com.evolthia.citaflow.persistence.tenant.CustomerRepository;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.*;
@@ -183,10 +182,10 @@ class BookingService {
                     throw new BookingCodeCollision();
                 }
                 lockEmployee(request.employeeId());
-                if (guest == null && !access.admin() && access.roles().contains(Role.EMPLOYEE)
-                        && !jdbc.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ? AND account_id = ?)")
-                        .params(request.employeeId(), access.account()).query(Boolean.class).single()) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+                if (guest == null && !access.admin() && access.roles().contains(Role.EMPLOYEE)) {
+                    // Staff can book on behalf of any eligible professional in their tenant.
+                    // The authenticated account must still be an employee of this tenant.
+                    requireEmployeeRecord(jdbc, access);
                 }
                 var offering = offering(jdbc, request.serviceId());
                 BigDecimal price = request.price() == null ? offering.price() : request.price();
@@ -201,7 +200,7 @@ class BookingService {
                 }
 
                 long customer = guest == null ? customerId(jdbc, access, request.customerId())
-                        : customers.save(new CustomerEntity(guest.name(), guest.email(), guest.phone())).id();
+                        : CustomerIdentity.reserve(jdbc, guest.name(), guest.email(), guest.phone());
                 String whatsAppRecipient = guest != null && guest.whatsAppOptIn()
                         ? WhatsAppBookings.internationalNumber(guest.phone()) : "";
                 long id = appointments.save(new AppointmentEntity(customer, request.employeeId(), request.serviceId(),
@@ -212,7 +211,7 @@ class BookingService {
                 if (!whatsAppRecipient.isEmpty()) {
                     whatsApp.afterCommit(company, id, whatsAppRecipient);
                 }
-                return new Reservation(new Appointment(id, customer, request.employeeId(), request.serviceId(),
+                return new Reservation(new Appointment(id, guest == null ? customer : 0, request.employeeId(), request.serviceId(),
                         start, end, price, State.PENDING), code);
             });
         } catch (DataIntegrityViolationException failure) {
@@ -577,16 +576,18 @@ class BookingService {
         }
     }
 
-    private long customerId(JdbcClient jdbc, Access access, Long requested) {
-        if (access.admin() && requested != null) {
-            return jdbc.sql("SELECT id FROM customer WHERE id = ?").param(requested).query(Long.class).optional()
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
+    static void requireEmployeeRecord(JdbcClient jdbc, Access access) {
+        if (!access.roles().contains(Role.EMPLOYEE) || access.account() == null
+                || !jdbc.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE account_id = ?)")
+                    .param(access.account()).query(Boolean.class).single()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
-        if (access.roles().contains(Role.EMPLOYEE) && requested != null) {
-            return jdbc.sql("""
-                    SELECT DISTINCT a.customer_id FROM appointment a JOIN employee e ON e.id = a.employee_id
-                    WHERE e.account_id = ? AND a.customer_id = ?
-                    """).params(access.account(), requested).query(Long.class).optional()
+    }
+
+    static long customerId(JdbcClient jdbc, Access access, Long requested) {
+        if (requested != null && (access.admin() || access.roles().contains(Role.EMPLOYEE))) {
+            if (!access.admin()) requireEmployeeRecord(jdbc, access);
+            return jdbc.sql("SELECT id FROM customer WHERE id = ?").param(requested).query(Long.class).optional()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
         }
         if (!access.roles().contains(Role.CUSTOMER)) {
@@ -600,7 +601,7 @@ class BookingService {
         return own;
     }
 
-    private boolean ownsCustomer(JdbcClient jdbc, Access access, long id) {
+    private static boolean ownsCustomer(JdbcClient jdbc, Access access, long id) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM customer WHERE id = ? AND account_id = ?)")
                 .params(id, access.account()).query(Boolean.class).single();
     }
@@ -725,7 +726,9 @@ class BookingService {
     }
     record Edit(@NotNull @jakarta.validation.Valid Booking booking, @NotNull State state) {}
     record Guest(@NotBlank @Size(max = 160) String name, @NotBlank @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email,
-                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {}
+                 @Pattern(regexp = ContactValidation.PHONE) String phone, boolean whatsAppOptIn) {
+        Guest { email = CustomerIdentity.normalize(email); }
+    }
     record Change(@NotNull Action action, Instant start, @Size(max = 128) String token,
                   @Email(regexp = ContactValidation.EMAIL) @Size(max = 254) String email) {}
     record Appointment(long id, long customerId, long employeeId, long serviceId, Instant start, Instant end,

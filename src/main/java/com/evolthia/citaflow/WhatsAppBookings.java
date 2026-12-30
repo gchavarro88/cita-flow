@@ -42,6 +42,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Component
 class WhatsAppBookings {
     static final String REMINDER_IMAGE_PATH = "/api/v1/public/branding/whatsapp-reminder.png";
+    private static final String DEFAULT_REMINDER_IMAGE = "https://citaflow.evolthia.com" + REMINDER_IMAGE_PATH;
+    private static final String LEGACY_BOOKING_TEMPLATE = "citaflow_reserva_agendada_v1";
+    private static final String LINK_BOOKING_TEMPLATE = "citaflow_reserva_enlaces_v3";
+    private static final List<Kind> LEGACY_BUTTONS = List.of(
+            Kind.CONFIRM, Kind.RESCHEDULE, Kind.CANCEL, Kind.GOOGLE, Kind.MICROSOFT, Kind.CALENDAR);
 
     private static final Logger LOG = LoggerFactory.getLogger(WhatsAppBookings.class);
     private static final List<Kind> MANAGEMENT_LINKS = List.of(Kind.CONFIRM, Kind.CANCEL, Kind.RESCHEDULE);
@@ -55,10 +60,12 @@ class WhatsAppBookings {
     private final String accessToken;
     private final String senderId;
     private final String template;
+    private final boolean legacyBooking;
     private final String language;
     private final boolean reminderEnabled;
     private final String reminderTemplate;
     private final String reminderLanguage;
+    private final String appointmentReminderTemplate;
     private final String reminderImageUrl;
     private final boolean statusEnabled;
     private final String statusTemplate;
@@ -81,6 +88,8 @@ class WhatsAppBookings {
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_TEMPLATE:citaflow_recordatorio_cita_v1}") String reminderTemplate,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_LANGUAGE:${CITAFLOW_WHATSAPP_BOOKING_LANGUAGE:es_CO}}") String reminderLanguage,
                      @Value("${CITAFLOW_WHATSAPP_REMINDER_IMAGE_URL:}") String reminderImageUrl,
+                     @Value("${CITAFLOW_WHATSAPP_APPOINTMENT_REMINDER_TEMPLATE:}") String appointmentReminderTemplate,
+
                      @Value("${CITAFLOW_WHATSAPP_STATUS_ENABLED:false}") boolean statusEnabled,
                      @Value("${CITAFLOW_WHATSAPP_STATUS_TEMPLATE:citaflow_estado_cita_v1}") String statusTemplate,
                      @Value("${CITAFLOW_WHATSAPP_STATUS_LANGUAGE:es_CO}") String statusLanguage) {
@@ -90,23 +99,29 @@ class WhatsAppBookings {
         this.senderId = senderId;
         this.accessToken = accessToken;
         this.template = template;
+        this.legacyBooking = LEGACY_BOOKING_TEMPLATE.equals(template);
         this.language = language;
         this.reminderTemplate = reminderTemplate;
         this.reminderLanguage = reminderLanguage;
         this.statusTemplate = statusTemplate;
         this.statusLanguage = statusLanguage;
+        this.appointmentReminderTemplate = appointmentReminderTemplate.strip();
+        // The v1 reminder has different approved components in the two WABAs.
+        // Both approved reservation templates in the original WABA use the image reminder.
+        // The v2 reservation belongs to the newer WABA, whose reminder has no header.
+        boolean oldAccountFormat = legacyBooking || LINK_BOOKING_TEMPLATE.equals(template);
+        String configuredImage = reminderImageUrl.strip();
         this.reminderImageUrl = "citaflow_recordatorio_cita_v1".equals(reminderTemplate)
-                ? "" : reminderImageUrl.strip();
+                ? (oldAccountFormat ? (configuredImage.isEmpty() ? DEFAULT_REMINDER_IMAGE : configuredImage) : "")
+                : configuredImage;
         this.signingKey = appSecret.getBytes(StandardCharsets.UTF_8);
         this.enabled = enabled && version.matches("v[0-9]+\\.[0-9]+") && senderId.matches("[0-9]+")
-                && !accessToken.isBlank() && !template.isBlank() && !language.isBlank();
+                && !accessToken.isBlank() && !template.isBlank() && !language.isBlank()
+                && (!oldAccountFormat || !appSecret.isBlank());
         this.messagesUri = this.enabled
                 ? URI.create("https://graph.facebook.com/" + version + "/" + senderId + "/messages") : null;
         this.reminderEnabled = this.enabled && reminderEnabled && !reminderTemplate.isBlank() && !reminderLanguage.isBlank();
         this.statusEnabled = this.enabled && statusEnabled && !statusTemplate.isBlank() && !statusLanguage.isBlank();
-        if (this.enabled && "citaflow_reserva_agendada_v1".equals(template)) {
-            LOG.warn("WhatsApp booking notices paused. Configure an approved template with 11 body parameters and no buttons.");
-        }
         if (enabled && !this.enabled) {
             LOG.warn("WhatsApp booking notifications are disabled because the configuration is incomplete");
         }
@@ -133,6 +148,30 @@ class WhatsAppBookings {
         return post(reminderPayload(recipient, body));
     }
 
+    boolean appointmentReminderConfigured() {
+        return reminderEnabled && "citaflow_recordatorio_reserva_v2".equals(appointmentReminderTemplate);
+    }
+
+    Optional<String> sendAppointmentReminder(String phone, Company company, long id,
+                                              String customer, String service, Instant start) {
+        String recipient = internationalNumber(phone);
+        if (!appointmentReminderConfigured()) return Optional.of("La plantilla de recordatorio de cita no está configurada");
+        if (recipient.isEmpty()) return Optional.of("El número de WhatsApp no es válido");
+        return post(appointmentReminderPayload(recipient, company, id, customer, service, start));
+    }
+
+    Map<String, Object> appointmentReminderPayload(String recipient, Company company, long id,
+                                                    String customer, String service, Instant start) {
+        var local = start.atZone(java.time.ZoneId.of(company.zone()));
+        var date = java.time.format.DateTimeFormatter.ofPattern("d 'de' MMMM 'de' uuuu", java.util.Locale.forLanguageTag("es-CO"));
+        var time = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
+        var parameters = List.of(customer, company.name(), date.format(local), time.format(local),
+                service, Long.toString(id)).stream().map(WhatsAppBookings::textParameter).toList();
+        return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
+                "template", Map.of("name", appointmentReminderTemplate, "language", Map.of("code", reminderLanguage),
+                        "components", List.of(Map.of("type", "body", "parameters", parameters))));
+    }
+
     Map<String, Object> reminderPayload(String recipient, String body) {
         var components = new ArrayList<Map<String, Object>>();
         if (!reminderImageUrl.isEmpty()) {
@@ -148,7 +187,7 @@ class WhatsAppBookings {
 
     void afterCommit(Company company, long id, String phone) {
         String recipient = internationalNumber(phone);
-        if (!enabled || recipient.isEmpty() || "citaflow_reserva_agendada_v1".equals(template)) return;
+        if (!enabled || recipient.isEmpty()) return;
 
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -234,13 +273,23 @@ class WhatsAppBookings {
                 appointment.start(), appointment.end());
         var parameters = new ArrayList<Map<String, String>>();
         BODY_FIELDS.forEach(field -> parameters.add(textParameter(values.get(field))));
-        for (Kind kind : MANAGEMENT_LINKS) {
-            parameters.add(textParameter(BookingCalendar.manage(company, id, appointment.email(), kind).url()));
+        if (!legacyBooking) {
+            for (Kind kind : MANAGEMENT_LINKS) {
+                parameters.add(textParameter(BookingCalendar.manage(company, id, appointment.email(), kind).url()));
+            }
         }
         parameters.add(textParameter(company.name()));
-        var body = Map.of("type", "body", "parameters", parameters);
+        var components = new ArrayList<Map<String, Object>>();
+        components.add(Map.of("type", "body", "parameters", parameters));
+        if (legacyBooking) {
+            for (int index = 0; index < LEGACY_BUTTONS.size(); index++) {
+                String action = company.slug() + ":" + id + ":" + LEGACY_BUTTONS.get(index).name();
+                components.add(Map.of("type", "button", "sub_type", "quick_reply", "index", Integer.toString(index),
+                        "parameters", List.of(Map.of("type", "payload", "payload", action + ":" + signature(action, recipient)))));
+            }
+        }
         return Map.of("messaging_product", "whatsapp", "to", recipient, "type", "template",
-                "template", Map.of("name", template, "language", Map.of("code", language), "components", List.of(body)));
+                "template", Map.of("name", template, "language", Map.of("code", language), "components", components));
     }
 
     private static Map<String, String> textParameter(String value) {
@@ -278,7 +327,7 @@ class WhatsAppBookings {
 
     private Optional<Appointment> appointment(Company company, long id) {
         return tenants.database(company.database()).jdbc().sql("""
-                SELECT c.name AS customer, c.email, c.phone, e.name AS employee, a.starts, a.ends
+                SELECT c.name AS customer, c.email, a.whatsapp_opt_in_phone AS phone, e.name AS employee, a.starts, a.ends
                 FROM appointment a
                 JOIN customer c ON c.id = a.customer_id
                 JOIN employee e ON e.id = a.employee_id
