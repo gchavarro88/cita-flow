@@ -256,6 +256,16 @@ class AppointmentEmails {
         deliver(new Email(recipient, subject, body, images).withCompany(company));
     }
 
+    void sendCampaign(Company company, String recipient, String subject, String body, byte[] image,
+                      String unsubscribeUrl) throws MessagingException {
+        if (!configured()) throw new MessagingException("Email delivery is not configured");
+        var images = image == null ? List.<AppointmentEmailTemplates.Image>of()
+                : List.of(new AppointmentEmailTemplates.Image(null, "campana.jpg", "image/jpeg", image));
+        deliver(new Email(recipient, subject, body + "\n\nMensaje publicitario de " + company.name()
+                + ". Si no deseas recibir más campañas, puedes darte de baja a continuación.",
+                images, unsubscribeUrl, "Dejar de recibir campañas").withCompany(company));
+    }
+
     void sendPlatformNotice(String recipient, String subject, String body) throws MessagingException {
         var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
         message.setFrom(new InternetAddress(SENDER));
@@ -294,6 +304,9 @@ class AppointmentEmails {
         message.setFrom(new InternetAddress(SENDER));
         message.setRecipient(Message.RecipientType.TO, new InternetAddress(email.recipient(), true));
         message.setSubject(email.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
+        if ("Dejar de recibir campañas".equals(email.actionLabel())) {
+            message.setHeader("List-Unsubscribe", "<" + email.setupUrl() + ">");
+        }
         var related = new MimeMultipart("related");
         CompanyProfile.Details companyProfile = null;
         if (email.company() != null) {
