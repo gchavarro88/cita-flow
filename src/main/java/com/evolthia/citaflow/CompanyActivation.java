@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
+import com.google.zxing.common.HybridBinarizer;
 import javax.imageio.ImageIO;
 import com.google.zxing.*;
 import com.google.zxing.qrcode.QRCodeWriter;
@@ -149,6 +151,59 @@ final class CompanyActivation {
                 Equipo de CitaFlow
                 """.formatted(name, opening, next, view.link());
         return new Preview(email, title, text, view.link(), dataUrl(qrBytes(view.link())), digest(company.slug(), email, title, text));
+    }
+
+    static Preview flyerPreview(PlatformController.Company company, View view, String email, String name) {
+        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        String subject = "Tu flyer de reservas está listo · " + company.name();
+        String text = """
+                Hola, %s:
+
+                Pensando en ayudarte a dar a conocer tu negocio, diseñamos este ejemplo de flyer con tu identidad, servicios y código QR de reservas.
+
+                Así podrías crear tus flyers y tarjetas, y compartirlos por WhatsApp, redes sociales, en tu local o impresos. Tus clientes podrán escanear el código y empezar a reservar sus citas de manera sencilla.
+
+                Recuerda que desde CitaFlow, en el módulo Campañas, también puedes enviar esta información por correo a tus clientes que hayan autorizado recibir tus comunicaciones.
+
+                Tu enlace de reservas: %s
+
+                Estamos para ayudarte a sacarle el máximo provecho a CitaFlow.
+
+                Equipo CitaFlow · EvolthIA Technologies
+                """.formatted(name, view.link());
+        return new Preview(email, subject, text, view.link(), null, digest("flyer", company.slug(), email, subject, text));
+    }
+
+    static byte[] validateFlyer(String encoded, String expectedUrl) {
+        try {
+            if (encoded == null || encoded.length() > 4_500_000) throw new IllegalArgumentException();
+            byte[] bytes = Base64.getDecoder().decode(encoded);
+            if (bytes.length > 3_300_000 || bytes.length < 8 ||
+                    !Arrays.equals(Arrays.copyOf(bytes, 8), new byte[]{(byte)137,80,78,71,13,10,26,10}))
+                throw new IllegalArgumentException();
+            // Read dimensions before decompressing and refuse oversized or foreign payloads.
+            try (var stream = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+                var readers = ImageIO.getImageReaders(stream);
+                if (!readers.hasNext()) throw new IllegalArgumentException();
+                var reader = readers.next();
+                try {
+                    reader.setInput(stream);
+                    if (reader.getWidth(0) != 1080 || reader.getHeight(0) != 1350) throw new IllegalArgumentException();
+                    var image = reader.read(0);
+                    var qr = image.getSubimage(625,844,384,384);
+                    var pixels = qr.getRGB(0,0,384,384,null,0,384);
+                    var decoded = new MultiFormatReader().decode(new BinaryBitmap(new HybridBinarizer(
+                        new RGBLuminanceSource(384,384,pixels))));
+                    if (!expectedUrl.equals(decoded.getText())) throw new IllegalArgumentException();
+                    // Normalize PNG and discard metadata/auxiliary payload before attachment.
+                    var normalized = new ByteArrayOutputStream();
+                    if (!ImageIO.write(image,"PNG",normalized) || normalized.size() > 3_300_000) throw new IllegalArgumentException();
+                    return normalized.toByteArray();
+                } finally { reader.dispose(); }
+            }
+        } catch (Exception invalid) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid flyer or mismatched booking QR");
+        }
     }
 
     private static String digest(String... values) {

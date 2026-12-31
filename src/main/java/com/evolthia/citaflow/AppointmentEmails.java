@@ -231,6 +231,29 @@ class AppointmentEmails {
         }
     }
 
+    void sendActivationFlyer(Company company, CompanyActivation.Preview preview, byte[] png) {
+        if (!configured()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Email delivery is not configured");
+        try {
+            var message = new MimeMessage(graph.enabled() ? Session.getInstance(new Properties()) : smtp);
+            message.setFrom(new InternetAddress(SENDER));
+            message.setRecipient(Message.RecipientType.TO, new InternetAddress(preview.recipient(), true));
+            message.setSubject(preview.subject().replaceAll("[\r\n]", " "), StandardCharsets.UTF_8.name());
+            var body = new MimeBodyPart();
+            body.setText(preview.text(), StandardCharsets.UTF_8.name());
+            var attachment = new MimeBodyPart();
+            attachment.setDataHandler(new DataHandler(new ByteArrayDataSource(png,"image/png")));
+            attachment.setFileName(company.slug() + "-flyer-reservas.png");
+            attachment.setDisposition(jakarta.mail.Part.ATTACHMENT);
+            var mixed = new MimeMultipart("mixed");
+            mixed.addBodyPart(body); mixed.addBodyPart(attachment);
+            message.setContent(mixed);
+            sendMimeMessage(message);
+        } catch (MessagingException | RuntimeException failure) {
+            LOG.warn("Activation flyer email failed: company={}, error={}", company.slug(), deliveryError(failure));
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "The email provider did not accept the activation flyer");
+        }
+    }
+
     boolean configured() {
         return smtp != null || graph.enabled();
     }

@@ -160,10 +160,46 @@ class PlatformController {
         audit(token, company, "SETUP_REMINDER_SENT");
     }
 
+    @GetMapping("/platform/companies/{slug}/flyer/preview")
+    CompanyActivation.Preview previewActivationFlyer(@PathVariable String slug, @AuthenticationPrincipal Jwt token) {
+        requireSuperAdmin(token);
+        var company = company(slug, true);
+        return activationConfirmations.issue(slug, token.getSubject(), flyerPreview(company), Instant.now());
+    }
+
+    record FlyerConfirmation(@NotBlank String confirmation, boolean confirmed,
+                             @NotBlank @Size(max = 4_500_000) String png) {}
+
+    @PostMapping("/platform/companies/{slug}/flyer")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void sendActivationFlyer(@PathVariable String slug, @AuthenticationPrincipal Jwt token,
+                             @Valid @RequestBody FlyerConfirmation input) {
+        requireSuperAdmin(token);
+        if (!input.confirmed()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Confirmation required");
+        var company = company(slug, true);
+        var preview = flyerPreview(company);
+        byte[] png = CompanyActivation.validateFlyer(input.png(), preview.link());
+        activationConfirmations.consume(slug, token.getSubject(), preview, input.confirmation(), Instant.now());
+        emails.sendActivationFlyer(company, preview, png);
+        audit(token, company, "ACTIVATION_FLYER_SENT");
+    }
+
+    private CompanyActivation.Preview flyerPreview(Company company) {
+        var view = registry.activation(company, false);
+        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        var admin = setupRecipient(company);
+        return CompanyActivation.flyerPreview(company, view, admin.email(), admin.name());
+    }
+
     private CompanyActivation.Preview setupPreview(Company company) {
         var view = registry.activation(company, false);
         if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
-        var admin = master.sql("""
+        var admin = setupRecipient(company);
+        return CompanyActivation.preview(company, view, admin.email(), admin.name());
+    }
+
+    private ReminderRecipient setupRecipient(Company company) {
+        return master.sql("""
                 SELECT l.email, l.display_name
                 FROM membership m
                 JOIN account a ON a.id = m.account_id
@@ -176,7 +212,6 @@ class PlatformController {
                 .query((rs, row) -> new ReminderRecipient(rs.getString("email"), rs.getString("display_name")))
                 .optional().orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNPROCESSABLE_ENTITY, "Company has no active administrator with an email address"));
-        return CompanyActivation.preview(company, view, admin.email(), admin.name());
     }
 
     private record ReminderRecipient(String email, String name) {}
