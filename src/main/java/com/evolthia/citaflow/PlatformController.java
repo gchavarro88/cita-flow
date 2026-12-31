@@ -186,14 +186,14 @@ class PlatformController {
 
     private CompanyActivation.Preview flyerPreview(Company company) {
         var view = registry.activation(company, false);
-        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        if (view.demo() && !"master-barber".equals(company.slug())) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
         var admin = setupRecipient(company);
         return CompanyActivation.flyerPreview(company, view, admin.email(), admin.name());
     }
 
     private CompanyActivation.Preview setupPreview(Company company) {
         var view = registry.activation(company, false);
-        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        if (view.demo() && !"master-barber".equals(company.slug())) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
         var admin = setupRecipient(company);
         return CompanyActivation.preview(company, view, admin.email(), admin.name());
     }
