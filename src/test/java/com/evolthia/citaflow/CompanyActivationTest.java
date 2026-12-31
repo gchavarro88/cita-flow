@@ -101,6 +101,37 @@ class CompanyActivationTest {
         assertThrows(ResponseStatusException.class, () -> CompanyActivation.preview(c,demo,"admin@example.test","Admin"));
     }
 
+    private String flyer(String url) throws Exception {
+        var image = new java.awt.image.BufferedImage(1080,1350,java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        graphics.setColor(java.awt.Color.WHITE);graphics.fillRect(0,0,1080,1350);
+        var qr = ImageIO.read(new ByteArrayInputStream(CompanyActivation.qrBytes(url)));
+        graphics.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        graphics.drawImage(qr,625,844,384,384,null);graphics.dispose();
+        var bytes = new java.io.ByteArrayOutputStream();
+        ImageIO.write(image,"PNG",bytes);
+        return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+
+    @Test void verifiesFlyerQrRejectsOtherTenantAndBindsSeparatePreview() throws Exception {
+        var company = company("alpha");
+        var url = CompanyActivation.link(company.slug());
+        var view = new CompanyActivation.View(0,"ZERO",false,"",url,"nails",List.of(),null,null);
+        assertTrue(CompanyActivation.validateFlyer(flyer(url),url).length>0);
+        assertThrows(ResponseStatusException.class,()->CompanyActivation.validateFlyer(flyer(CompanyActivation.link("beta")),url));
+        assertThrows(ResponseStatusException.class,()->CompanyActivation.validateFlyer("invalid",url));
+        var flyer=CompanyActivation.flyerPreview(company,view,"admin@example.test","Admin");
+        assertTrue(flyer.text().contains("Campañas"));
+        assertTrue(flyer.text().contains(url));
+        var reminder=CompanyActivation.preview(company,view,"admin@example.test","Admin");
+        var confirmations=new CompanyActivation.Confirmations();
+        var now=Instant.now();
+        var issued=confirmations.issue("alpha","platform",flyer,now);
+        assertThrows(ResponseStatusException.class,()->confirmations.consume("alpha","platform",reminder,issued.confirmation(),now));
+        confirmations.consume("alpha","platform",flyer,issued.confirmation(),now);
+        assertThrows(ResponseStatusException.class,()->confirmations.consume("alpha","platform",flyer,issued.confirmation(),now));
+    }
+
     @Test void rejectsNonSuperAdminBeforeTenantLookupAndRequiresConfirmation() {
         var companies = mock(CompanyRepository.class);
         var registry = mock(TenantRegistry.class);
@@ -112,6 +143,8 @@ class CompanyActivationTest {
         assertEquals(403,assertThrows(ResponseStatusException.class,()->controller.activation("alpha",employee,true)).getStatusCode().value());
         assertEquals(403,assertThrows(ResponseStatusException.class,()->controller.previewSetupReminder("alpha",employee)).getStatusCode().value());
         assertEquals(400,assertThrows(ResponseStatusException.class,()->controller.sendSetupReminder("alpha",platform,new PlatformController.ReminderConfirmation("x",false))).getStatusCode().value());
+        assertEquals(403,assertThrows(ResponseStatusException.class,()->controller.previewActivationFlyer("alpha",employee)).getStatusCode().value());
+        assertEquals(400,assertThrows(ResponseStatusException.class,()->controller.sendActivationFlyer("alpha",platform,new PlatformController.FlyerConfirmation("x",false,"fake"))).getStatusCode().value());
         verifyNoInteractions(companies, registry, emails);
     }
 }
