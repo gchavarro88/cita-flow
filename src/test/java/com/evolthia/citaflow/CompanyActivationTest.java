@@ -101,6 +101,21 @@ class CompanyActivationTest {
         assertThrows(ResponseStatusException.class, () -> CompanyActivation.preview(c,demo,"admin@example.test","Admin"));
     }
 
+    @Test void masterBarberSupportsManualAdministratorEmailsWithoutChangingDemoGroup() {
+        var c = company("master-barber");
+        var url = CompanyActivation.link(c.slug());
+        var view = new CompanyActivation.View(90,"DEMO",true,"",url,"barber",List.of(),null,null);
+        var remind = CompanyActivation.preview(c,view,"master@example.test","Admin");
+        var flyer = CompanyActivation.flyerPreview(c,view,"master@example.test","Admin");
+        assertEquals("master@example.test",remind.recipient());
+        assertEquals("master@example.test",flyer.recipient());
+        assertEquals(url,remind.link());
+        assertEquals(url,flyer.link());
+        assertFalse(remind.text().contains("varias citas registradas"));
+        assertEquals("DEMO",CompanyActivation.group(90,true));
+        assertThrows(ResponseStatusException.class,()->CompanyActivation.flyerPreview(company("alpha"),view,"admin@example.test","Admin"));
+    }
+
     private String flyer(String url) throws Exception {
         var image = new java.awt.image.BufferedImage(1080,1350,java.awt.image.BufferedImage.TYPE_INT_RGB);
         var graphics = image.createGraphics();

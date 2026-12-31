@@ -125,9 +125,10 @@ final class CompanyActivation {
     }
 
     static Preview preview(PlatformController.Company company, View view, String email, String name) {
-        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        if (view.demo() && !"master-barber".equals(company.slug())) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
         String title = "Pon en marcha tu agenda en CitaFlow · " + company.name();
         String opening = switch (view.group()) {
+            case "DEMO" -> "Te invitamos a probar la configuración de tu agenda y compartir tu enlace de reservas.";
             case "ZERO" -> "Te invitamos a dar el primer paso y recibir tu primera reserva en CitaFlow.";
             case "STARTING" -> "Tu agenda ya tiene citas registradas. Aprovecha este impulso para seguir compartiendo tu enlace con tus clientes.";
             default -> "Tu agenda tiene varias citas registradas. Sigue aprovechando CitaFlow para organizar tiempos y compartir tu enlace.";
@@ -154,7 +155,7 @@ final class CompanyActivation {
     }
 
     static Preview flyerPreview(PlatformController.Company company, View view, String email, String name) {
-        if (view.demo()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
+        if (view.demo() && !"master-barber".equals(company.slug())) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Demo company is excluded");
         String subject = "Tu flyer de reservas está listo · " + company.name();
         String text = """
                 Hola, %s:
