@@ -23,7 +23,7 @@ class CompanyThemeTest {
     }
 
     @Test void validatesStyleBeforeWriting() {
-        for (String style : "original veterinary nails beauty massage tattoo clinic legal executive".split(" "))
+        for (String style : "original veterinary nails beauty massage tattoo clinic legal executive classic".split(" "))
             new CompanyProfile.Theme(style).validate();
         for (String style : new String[]{null, "", "dark", "original "})
             assertEquals(400, assertThrows(ResponseStatusException.class,
@@ -54,6 +54,9 @@ class CompanyThemeTest {
             CompanyProfile.saveTheme(alpha, new CompanyProfile.Theme("beauty"));
             CompanyProfile.saveTheme(beta, new CompanyProfile.Theme("clinic"));
             assertEquals("beauty", CompanyProfile.theme(alpha).style());
+            assertEquals("clinic", CompanyProfile.theme(beta).style());
+            CompanyProfile.saveTheme(alpha, new CompanyProfile.Theme("classic"));
+            assertEquals("classic", CompanyProfile.theme(alpha).style());
             assertEquals("clinic", CompanyProfile.theme(beta).style());
             assertEquals("Demo", alpha.sql("SELECT address FROM company_profile").query(String.class).single());
         }
