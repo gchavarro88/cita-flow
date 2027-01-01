@@ -32,9 +32,41 @@ final class Memberships {
         }
     }
 
-    record Plan(String code, String name, int monthlyCop) {}
-    static final List<Plan> PLANS = List.of(new Plan("BASIC", "Básico", 29900),
-            new Plan("PREMIUM", "Premium", 69900), new Plan("ULTIMATE", "Ultimate", 109900));
+    record Plan(String code, String name, int monthlyCop, int maxEmployees, int maxCampaignsPerMonth) {}
+    static final List<Plan> PLANS = List.of(new Plan("BASIC", "Básico", 29900, 8, 7),
+            new Plan("PREMIUM", "Premium", 69900, 16, 15),
+            new Plan("ULTIMATE", "Ultimate", 109900, 50, 50));
+
+    // Legacy or not-yet-assigned subscriptions cannot exceed the entry-level entitlement.
+    static Plan planFor(String planCode) {
+        return PLANS.stream().filter(plan -> plan.code().equals(planCode)).findFirst().orElse(PLANS.getFirst());
+    }
+
+    static Plan currentPlan(JdbcClient master, long companyId) {
+        return planFor(master.sql("SELECT plan_code FROM subscription WHERE company_id = ?")
+                .param(companyId).query(String.class).optional().orElse(null));
+    }
+
+    static String employeeUpgradeSuggestion(Plan plan) {
+        return switch (plan.code()) {
+            case "BASIC" -> "Cambia a Premium para registrar hasta 16 empleados.";
+            case "PREMIUM" -> "Cambia a Ultimate para registrar hasta 50 empleados.";
+            default -> "Contacta a soporte de CitaFlow si necesitas mayor capacidad.";
+        };
+    }
+
+    static final class EmployeeLimit extends ResponseStatusException {
+        EmployeeLimit(Plan plan) {
+            super(HttpStatus.CONFLICT, "Alcanzaste el límite de " + plan.maxEmployees()
+                    + " empleados del plan " + plan.name() + ". " + employeeUpgradeSuggestion(plan));
+            getBody().setProperty("code", "EMPLOYEE_LIMIT");
+            getBody().setProperty("limit", plan.maxEmployees());
+        }
+    }
+
+    static void requireEmployeeSeat(Plan plan, long count, boolean alreadyRegistered) {
+        if (!alreadyRegistered && count >= plan.maxEmployees()) throw new EmployeeLimit(plan);
+    }
 
     record Change(String planCode, JsonNode months) {
         int validatedMonths() {

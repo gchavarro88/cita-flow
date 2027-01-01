@@ -7,6 +7,8 @@ import jakarta.mail.MessagingException;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.util.*;
+import java.time.*;
+import java.util.concurrent.*;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -90,7 +92,7 @@ class MarketingCampaignsTest {
         var registry = mock(TenantRegistry.class);
         var mail = mock(AppointmentEmails.class);
         when(mail.configured()).thenReturn(true);
-        var service = new MarketingCampaigns(null,registry,mail);
+        var service = new MarketingCampaigns(masterPlans(),registry,mail);
         try {
             Company a=company("alpha",1), b=company("beta",2);
             var da=database("marketing_alpha"); var db=database("marketing_beta");
@@ -133,6 +135,103 @@ class MarketingCampaignsTest {
         } finally { service.close(); }
     }
 
+    @Test void campaignQuotaResetsAtCompanyLocalMidnight() {
+        var co = new Company(1, "alpha", "Alpha", "America/Bogota", "COP", "tenant_alpha", true);
+        var previous = MarketingCampaigns.month(co, Instant.parse("2027-02-01T04:59:59.999999Z"));
+        var next = MarketingCampaigns.month(co, Instant.parse("2027-02-01T05:00:00Z"));
+        assertEquals(LocalDateTime.parse("2027-01-01T05:00"), previous.startUtc());
+        assertEquals(LocalDateTime.parse("2027-02-01T05:00"), previous.endUtc());
+        assertEquals(previous.endUtc(), next.startUtc());
+        assertEquals(Instant.parse("2027-03-01T05:00:00Z"), next.resetsAt());
+    }
+
+    @Test void tenantQuotaCountsCampaignsAndRespectsPlanWithConcurrentFinalSlot() throws Exception {
+        var registry = mock(TenantRegistry.class);
+        var mail = mock(AppointmentEmails.class);
+        when(mail.configured()).thenReturn(true);
+        var master = masterPlans();
+        var a = company("alpha", 1);
+        var b = company("beta", 2);
+        var da = h2Tenant();
+        var db = h2Tenant();
+        when(registry.database(a.database())).thenReturn(da);
+        when(registry.database(b.database())).thenReturn(db);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var service = new MarketingCampaigns(master,registry,mail);
+            try {
+                var now = Instant.now();
+                var month = MarketingCampaigns.month(a,now);
+                // Historical campaigns outside the half-open window do not count.
+                seedCampaign(da.jdbc(),month.startUtc().minusSeconds(1));
+                seedCampaign(da.jdbc(),month.endUtc());
+                for (int i=0;i<6;i++) seedCampaign(da.jdbc(),month.startUtc());
+                assertEquals(6L,service.quota(a,da.jdbc(),now).used());
+                assertEquals(7,service.quota(a,da.jdbc(),now).monthlyLimit());
+                assertEquals(0L,service.quota(b,db.jdbc(),now).used());
+                assertThrows(ResponseStatusException.class, ()->service.enqueue(a,1,input(List.of(999L)),null));
+                assertEquals(6L,service.quota(a,da.jdbc(),now).used());
+                var left = input(List.of(1L,2L)); var right = input(List.of(1L,2L));
+                Callable<String> first = () -> tryCampaign(service,a,left);
+                Callable<String> second = () -> tryCampaign(service,a,right);
+                var f1=executor.submit(first); var f2=executor.submit(second);
+                var results=List.of(f1.get(10,TimeUnit.SECONDS),f2.get(10,TimeUnit.SECONDS));
+                assertEquals(1L,results.stream().filter("LIMIT"::equals).count());
+                assertEquals(7L,service.quota(a,da.jdbc(),now).used());
+                var winner=results.contains(left.id())?left:right;
+                assertEquals(winner.id(),service.enqueue(a,1,winner,null));
+                assertEquals(2L,da.jdbc().sql("SELECT COUNT(*) FROM marketing_recipient").query(Long.class).single());
+                assertEquals(7L,service.quota(a,da.jdbc(),now).used());
+                da.jdbc().sql("UPDATE marketing_recipient SET status='FAILED'").update();
+                assertEquals(7L,service.quota(a,da.jdbc(),now).used());
+                master.sql("UPDATE subscription SET plan_code='PREMIUM' WHERE company_id=1").update();
+                assertEquals(8L,service.quota(a,da.jdbc(),now).remaining());
+                master.sql("UPDATE subscription SET plan_code='ULTIMATE' WHERE company_id=1").update();
+                assertEquals(43L,service.quota(a,da.jdbc(),now).remaining());
+                assertEquals(15,service.quota(b,db.jdbc(),now).monthlyLimit());
+            } finally { service.close(); }
+        }
+    }
+
+    private static String tryCampaign(MarketingCampaigns service, Company company, MarketingCampaigns.Input input) {
+        try { return service.enqueue(company,1,input,null); }
+        catch (ResponseStatusException e) {
+            assertEquals(409,e.getStatusCode().value());
+            assertEquals("CAMPAIGN_LIMIT",e.getBody().getProperties().get("code"));
+            return "LIMIT";
+        }
+    }
+
+    private static void seedCampaign(JdbcClient jdbc, LocalDateTime at) {
+        jdbc.sql("INSERT INTO marketing_campaign (id,subject,body,created_by,created_at) VALUES (?,?,?,1,?)")
+                .params(UUID.randomUUID().toString(),"Test","Test",at).update();
+    }
+
+    private static JdbcClient masterPlans() {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:plans-"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var jdbc=JdbcClient.create(ds);
+        jdbc.sql("CREATE TABLE subscription (company_id BIGINT PRIMARY KEY, plan_code VARCHAR(24))").update();
+        jdbc.sql("INSERT INTO subscription VALUES (1,'BASIC'),(2,'PREMIUM')").update();
+        return jdbc;
+    }
+
+    private static TenantRegistry.TenantDatabase h2Tenant() {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:marketing-"+UUID.randomUUID()+";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+        var j=JdbcClient.create(ds);
+        j.sql("CREATE TABLE customer(id BIGINT PRIMARY KEY,name VARCHAR(160),email VARCHAR(254))").update();
+        j.sql("INSERT INTO customer VALUES (1,'Alice','alice@example.test'),(2,'Bob','bob@example.test')").update();
+        j.sql("CREATE TABLE marketing_campaign(id VARCHAR(36) PRIMARY KEY,subject VARCHAR(200),body VARCHAR(5000), image_data BLOB,created_by BIGINT,created_at TIMESTAMP)").update();
+        j.sql("CREATE TABLE marketing_recipient(campaign_id VARCHAR(36), customer_id BIGINT, destination VARCHAR(254), email_hash BINARY(32), status VARCHAR(16) DEFAULT 'PENDING', PRIMARY KEY(campaign_id,email_hash))").update();
+        j.sql("CREATE TABLE marketing_opt_out(email_hash BINARY(32) PRIMARY KEY)").update();
+        j.sql("CREATE ALIAS IF NOT EXISTS HEX FOR 'com.evolthia.citaflow.MarketingCampaignsTest.hex'").update();
+        j.sql("CREATE TABLE marketing_campaign_guard(id TINYINT PRIMARY KEY)").update();
+        j.sql("INSERT INTO marketing_campaign_guard VALUES(1)").update();
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
+        tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return new TenantRegistry.TenantDatabase(null,j,tx);
+    }
+
+    public static String hex(byte[] bytes) { return HexFormat.of().formatHex(bytes); }
+
     private static TenantRegistry.TenantDatabase database(String name) {
         String base=System.getenv("MARKETING_TEST_MYSQL");
         var root=new DriverManagerDataSource(base,"root","marketing-test-only");
@@ -140,12 +239,14 @@ class MarketingCampaignsTest {
         admin.sql("CREATE DATABASE IF NOT EXISTS "+name).update();
         var data=new DriverManagerDataSource(base.replace("/mysql","/"+name),"root","marketing-test-only");
         var jdbc=JdbcClient.create(data);
+        jdbc.sql("DROP TABLE IF EXISTS marketing_campaign_guard").update();
         jdbc.sql("DROP TABLE IF EXISTS marketing_recipient").update();
         jdbc.sql("DROP TABLE IF EXISTS marketing_campaign").update();
         jdbc.sql("DROP TABLE IF EXISTS marketing_opt_out").update();
         jdbc.sql("DROP TABLE IF EXISTS customer").update();
         jdbc.sql("CREATE TABLE customer(id BIGINT PRIMARY KEY,name VARCHAR(160),email VARCHAR(254))").update();
-        new ResourceDatabasePopulator(new ClassPathResource("db/tenant/V16__marketing_campaigns.sql")).execute(data);
+        new ResourceDatabasePopulator(new ClassPathResource("db/tenant/V16__marketing_campaigns.sql"),
+                new ClassPathResource("db/tenant/V21__marketing_campaign_quota.sql")).execute(data);
         return new TenantRegistry.TenantDatabase(null,jdbc,new TransactionTemplate(new DataSourceTransactionManager(data)));
     }
     private static Company company(String name,long id) {return new Company(id,name,name,"UTC","COP","citaflow_tenant_"+name,true);}

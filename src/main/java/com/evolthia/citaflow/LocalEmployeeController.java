@@ -10,7 +10,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -20,14 +19,10 @@ class LocalEmployeeController {
     private final PlatformController platform;
     private final LocalAccounts accounts;
     private final CatalogService catalog;
-    private final TransactionTemplate masterTransaction;
-
-    LocalEmployeeController(PlatformController platform, LocalAccounts accounts, CatalogService catalog,
-                            TransactionTemplate masterTransaction) {
+    LocalEmployeeController(PlatformController platform, LocalAccounts accounts, CatalogService catalog) {
         this.platform = platform;
         this.accounts = accounts;
         this.catalog = catalog;
-        this.masterTransaction = masterTransaction;
     }
 
     @PostMapping("/local")
@@ -54,11 +49,15 @@ class LocalEmployeeController {
         var identity = slug + ":" + LocalAccounts.normalize(credentials.email());
         var subject = "citaflow:employee:" + UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8));
 
-        // Keep the same account ID on retry. Login is enabled by granting the role after the tenant write.
-        long account = masterTransaction.execute(status -> accounts.create(subject, credentials, false));
-        catalog.saveEmployee(company.database(), account,
-                new OperationsController.Employee(subject, credentials.name(), request.specialization(), request.phone()));
-        platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password(), notify);
+        // Validate capacity before creating credentials or sending any notification, and
+        // retain the per-company lock until the tenant write and role grant finish.
+        platform.withEmployeeSeat(company, subject, () -> {
+            long account = accounts.create(subject, credentials, false);
+            catalog.saveEmployee(company.database(), account,
+                    new OperationsController.Employee(subject, credentials.name(), request.specialization(), request.phone()));
+            platform.grant(company, subject, PlatformController.Role.EMPLOYEE, credentials.password(), notify);
+            return null;
+        });
     }
 
     record NewEmployee(@NotNull @Valid LocalAccounts.Credentials credentials,
