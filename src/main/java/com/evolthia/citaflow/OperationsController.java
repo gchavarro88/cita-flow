@@ -149,8 +149,11 @@ class OperationsController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void employee(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Employee employee) {
         var company = adminCompany(slug, jwt);
-        long account = platform.grant(company, employee.subject(), Role.EMPLOYEE);
-        catalog.saveEmployee(company.database(), account, employee);
+        platform.withEmployeeSeat(company, employee.subject(), () -> {
+            long account = platform.grant(company, employee.subject(), Role.EMPLOYEE);
+            catalog.saveEmployee(company.database(), account, employee);
+            return null;
+        });
     }
 
     @PostMapping("/categories")

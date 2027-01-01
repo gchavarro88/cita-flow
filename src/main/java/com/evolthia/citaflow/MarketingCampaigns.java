@@ -6,7 +6,7 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.validation.constraints.*;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
-import java.time.LocalDateTime;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import org.slf4j.Logger;
@@ -44,13 +44,49 @@ class MarketingCampaigns {
     record Recipient(long id, String name, String email) {}
     record Campaign(String id, String subject, LocalDateTime createdAt, boolean image, long total,
                     long pending, long accepted, long failed, long skipped) {}
-    record View(boolean available, List<Customer> customers, List<Campaign> campaigns) {}
+    record Quota(int monthlyLimit, long used, long remaining, Instant resetsAt) {}
+    record Month(LocalDateTime startUtc, LocalDateTime endUtc, Instant resetsAt) {}
+    record View(boolean available, List<Customer> customers, List<Campaign> campaigns, Quota quota) {}
     record Job(String campaign, long customer, String destination, byte[] emailHash, String subject,
                String body, byte[] image) {}
 
     View view(Company company) {
         JdbcClient jdbc = registry.database(company.database()).jdbc();
-        return new View(emails.configured(), customers(jdbc), history(jdbc));
+        return new View(emails.configured(), customers(jdbc), history(jdbc), quota(company, jdbc, Instant.now()));
+    }
+
+    static Month month(Company company, Instant now) {
+        var zone = ZoneId.of(company.zone());
+        var first = YearMonth.from(now.atZone(zone)).atDay(1);
+        var start = first.atStartOfDay(zone).toInstant();
+        var end = first.plusMonths(1).atStartOfDay(zone).toInstant();
+        return new Month(LocalDateTime.ofInstant(start, ZoneOffset.UTC),
+                LocalDateTime.ofInstant(end, ZoneOffset.UTC), end);
+    }
+
+    Quota quota(Company company, JdbcClient jdbc, Instant now) {
+        int limit = Memberships.currentPlan(master, company.id()).maxCampaignsPerMonth();
+        Month month = month(company, now);
+        // Count committed campaign records, never recipients or send attempts. Rejected requests
+        // roll back, while accepted campaigns reserve a slot even if delivery is later uncertain.
+        long used = jdbc.sql("SELECT COUNT(*) FROM marketing_campaign WHERE created_at >= ? AND created_at < ?")
+                .params(month.startUtc(), month.endUtc()).query(Long.class).single();
+        return new Quota(limit, used, Math.max(0, limit - used), month.resetsAt());
+    }
+
+    static void requireQuota(Quota quota) {
+        if (quota.remaining() <= 0) {
+            var error = new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Alcanzaste el límite de " + quota.monthlyLimit()
+                    + " campañas al mes de tu membresía. "
+                    + switch (quota.monthlyLimit()) {
+                        case 7 -> "Cambia a Premium para enviar hasta 15 campañas al mes.";
+                        case 15 -> "Cambia a Ultimate para enviar hasta 50 campañas al mes.";
+                        default -> "Podrás enviar más el próximo mes. Si necesitas más capacidad, contacta con soporte de CitaFlow.";
+                    });
+            error.getBody().setProperty("code", "CAMPAIGN_LIMIT");
+            throw error;
+        }
     }
 
     static List<Customer> customers(JdbcClient jdbc) {
@@ -95,10 +131,17 @@ class MarketingCampaigns {
         if (exists(jdbc, input.id())) return input.id();
         byte[] optimized = MarketingImage.optimize(image);
         return database.transaction().execute(status -> {
+            // This singleton row is tenant-local and locked until commit across all application
+            // instances. Recheck idempotency before quota so a retry of the final slot is accepted.
+            jdbc.sql("SELECT id FROM marketing_campaign_guard WHERE id = 1 FOR UPDATE").query(Integer.class).single();
+            if (exists(jdbc, input.id())) return input.id();
+            Instant now = Instant.now();
+            requireQuota(quota(company, jdbc, now));
             int created = jdbc.sql("""
-                    INSERT IGNORE INTO marketing_campaign (id, subject, body, image_data, created_by)
-                    VALUES (?, ?, ?, ?, ?)
-                    """).params(input.id(), input.subject().strip(), input.body().strip(), optimized, actor).update();
+                    INSERT IGNORE INTO marketing_campaign (id, subject, body, image_data, created_by, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """).params(input.id(), input.subject().strip(), input.body().strip(), optimized, actor,
+                            LocalDateTime.ofInstant(now, ZoneOffset.UTC)).update();
             if (created == 0) return input.id();
             Set<Long> selected = new HashSet<>(input.customerIds());
             List<Customer> eligible = customers(jdbc).stream()

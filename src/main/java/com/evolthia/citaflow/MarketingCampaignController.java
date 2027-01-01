@@ -33,7 +33,8 @@ class MarketingCampaignController {
                             @RequestPart(value="image", required=false) MultipartFile image) {
         var company = platform.company(slug, true);
         var access = requireRealAdmin(company, jwt);
-        return Map.of("id", campaigns.enqueue(company, access.account(), input, image));
+        return platform.withCompanyLock(company,
+                () -> Map.of("id", campaigns.enqueue(company, access.account(), input, image)));
     }
 
     private PlatformController.Access requireRealAdmin(PlatformController.Company company, Jwt jwt) {

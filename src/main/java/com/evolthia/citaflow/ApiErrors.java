@@ -18,6 +18,11 @@ class ApiErrors {
         return ProblemDetail.forStatusAndDetail(HttpStatus.PAYMENT_REQUIRED, "Servicio temporalmente suspendido");
     }
 
+    @ExceptionHandler(Memberships.EmployeeLimit.class)
+    ProblemDetail employeeLimit(Memberships.EmployeeLimit error) {
+        return error.getBody();
+    }
+
     @ExceptionHandler(DataIntegrityViolationException.class)
     ProblemDetail invalidReference() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Duplicate record or invalid reference");

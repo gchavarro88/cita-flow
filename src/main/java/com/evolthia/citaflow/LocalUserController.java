@@ -38,16 +38,20 @@ class LocalUserController {
         String email = LocalAccounts.normalize(input.credentials().email());
         String subject = "citaflow:user:" + UUID.nameUUIDFromBytes((company.id() + ":" + email)
                 .getBytes(StandardCharsets.UTF_8));
-        long id = java.util.Objects.requireNonNull(
-                transactions.execute(status -> accounts.create(subject, input.credentials(), false)));
-
         if (input.role() == Role.EMPLOYEE) {
-            catalog.saveEmployee(company.database(), id,
-                    new OperationsController.Employee(subject, input.credentials().name(), input.specialization(), null));
+            return platform.withEmployeeSeat(company, subject, () -> {
+                long id = accounts.create(subject, input.credentials(), false);
+                catalog.saveEmployee(company.database(), id,
+                        new OperationsController.Employee(subject, input.credentials().name(), input.specialization(), null));
+                platform.grant(company, subject, PlatformController.Role.EMPLOYEE, input.credentials().password());
+                return new User(id, subject, email, input.role());
+            });
         }
-        transactions.executeWithoutResult(status -> platform.grant(company, subject,
-                PlatformController.Role.valueOf(input.role().name()), input.credentials().password()));
-        return new User(id, subject, email, input.role());
+        return transactions.execute(status -> {
+            long id = accounts.create(subject, input.credentials(), false);
+            platform.grant(company, subject, PlatformController.Role.COMPANY_ADMIN, input.credentials().password());
+            return new User(id, subject, email, input.role());
+        });
     }
 
     enum Role { COMPANY_ADMIN, EMPLOYEE }

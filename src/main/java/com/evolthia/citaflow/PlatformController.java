@@ -121,7 +121,7 @@ class PlatformController {
                                        @RequestBody Memberships.Change change) {
         requireSuperAdmin(token);
         var company = registeredCompany(slug, true);
-        return transactions.execute(status -> {
+        return withCompanyLock(company, () -> {
             var now = Instant.now();
             var period = Memberships.Period.grant(change, company.zone(), now);
             period.save(master, company.id());
@@ -279,6 +279,34 @@ class PlatformController {
         var company = registeredCompany(slug, activeOnly);
         Memberships.requireCurrent(Memberships.expiry(master, slug), Instant.now());
         return company;
+    }
+
+    // Every staff registration path and plan change acquires the same database row lock.
+    // This is per tenant and works across multiple application instances.
+    <T> T withCompanyLock(Company company, java.util.function.Supplier<T> operation) {
+        return transactions.execute(status -> {
+            var current = master.sql("SELECT status FROM company WHERE id = ? FOR UPDATE")
+                    .param(company.id()).query(String.class).optional().orElse("");
+            if (!"ACTIVE".equals(current)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Company not found");
+            return operation.get();
+        });
+    }
+
+    <T> T withEmployeeSeat(Company company, String subject, java.util.function.Supplier<T> registration) {
+        return withCompanyLock(company, () -> {
+            Memberships.requireCurrent(Memberships.expiry(master, company.slug()), Instant.now());
+            var plan = Memberships.currentPlan(master, company.id());
+            var db = registry.database(company.database()).jdbc();
+            // Count actual professional records, including the owner if registered as a professional,
+            // once per account. Disabling availability does not create additional paid seats.
+            var account = master.sql("SELECT id FROM account WHERE subject = ?").param(subject)
+                    .query(Long.class).optional().orElse(null);
+            boolean existing = account != null && db.sql("SELECT COUNT(*) FROM employee WHERE account_id = ?")
+                    .param(account).query(Long.class).single() > 0;
+            long count = db.sql("SELECT COUNT(*) FROM employee").query(Long.class).single();
+            Memberships.requireEmployeeSeat(plan, count, existing);
+            return registration.get();
+        });
     }
 
     Company registeredCompany(String slug, boolean activeOnly) {

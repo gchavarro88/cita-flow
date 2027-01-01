@@ -118,9 +118,12 @@ class OnboardingController {
     void owner(@PathVariable String slug, @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Owner input) {
         var admin = admin(slug, jwt);
         // Booking needs a professional, not an extra login or a second role.
-        tenants.database(admin.company().database()).jdbc().sql("""
-                INSERT INTO employee(account_id,name) VALUES (?,?) ON DUPLICATE KEY UPDATE id=id
-                """).params(admin.account(), input.name().strip()).update();
+        platform.withEmployeeSeat(admin.company(), jwt.getSubject(), () -> {
+            tenants.database(admin.company().database()).jdbc().sql("""
+                    INSERT INTO employee(account_id,name) VALUES (?,?) ON DUPLICATE KEY UPDATE id=id
+                    """).params(admin.account(), input.name().strip()).update();
+            return null;
+        });
     }
 
     @PostMapping("/services")
